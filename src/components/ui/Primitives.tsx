@@ -92,6 +92,7 @@ type InputProps = TextInputProps & { label?: string; icon?: IconName; error?: st
 export function Input({ label, icon, error, secureTextEntry, style, ...rest }: InputProps) {
   const [focus, setFocus] = useState(false);
   const [hidden, setHidden] = useState(!!secureTextEntry);
+  const multi = !!rest.multiline;
   return (
     <View style={{ marginBottom: 14 }}>
       {label ? (
@@ -99,10 +100,12 @@ export function Input({ label, icon, error, secureTextEntry, style, ...rest }: I
           {label}
         </Text>
       ) : null}
-      <View style={[styles.input, focus && { borderColor: colors.accent }, !!error && { borderColor: colors.danger }]}>
-        {icon ? <Feather name={icon} size={18} color={colors.faint} /> : null}
+      <View style={[styles.input, multi && styles.inputMulti, focus && { borderColor: colors.accent }, !!error && { borderColor: colors.danger }]}>
+        {icon ? <Feather name={icon} size={18} color={colors.faint} style={multi ? { marginTop: 2 } : undefined} /> : null}
         <TextInput
           {...rest}
+          multiline={multi}
+          textAlignVertical={multi ? 'top' : undefined}
           secureTextEntry={hidden}
           onFocus={(e) => {
             setFocus(true);
@@ -113,7 +116,7 @@ export function Input({ label, icon, error, secureTextEntry, style, ...rest }: I
             rest.onBlur?.(e);
           }}
           placeholderTextColor={colors.faint}
-          style={[styles.field, style]}
+          style={[styles.field, multi && styles.fieldMulti, style]}
         />
         {secureTextEntry ? (
           <Pressable onPress={() => setHidden((h) => !h)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Afficher le mot de passe">
@@ -198,6 +201,8 @@ const styles = StyleSheet.create({
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, alignSelf: 'flex-start' },
   input: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 52, paddingHorizontal: 16, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.line },
   field: { flex: 1, height: '100%', fontFamily: FONT.regular, fontSize: 15, color: colors.ink, outlineStyle: 'none' } as never,
+  inputMulti: { height: 'auto', minHeight: 52, alignItems: 'flex-start', paddingTop: 14, paddingBottom: 14 },
+  fieldMulti: { height: 'auto', minHeight: 24 } as never,
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, height: 60 },
   section: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 28, marginBottom: 14 },
   emptyIcon: { width: 64, height: 64, borderRadius: 32, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
