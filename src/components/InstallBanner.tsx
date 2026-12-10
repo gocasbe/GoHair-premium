@@ -1,6 +1,6 @@
 import { Feather } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Primitives';
@@ -18,11 +18,31 @@ const read = () => {
   }
 };
 
+const readKey = (key: string) => {
+  try {
+    return globalThis.localStorage?.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+};
+
+const writeKey = (key: string) => {
+  try {
+    globalThis.localStorage?.setItem(key, '1');
+  } catch {}
+};
+
 /** Invite à installer la web app (Android : bouton système ; iPhone : marche à suivre). */
-export function InstallBanner({ dismissible = true }: { dismissible?: boolean }) {
+export function InstallBanner({ dismissible = true, offerKey }: { dismissible?: boolean; offerKey?: string }) {
   const { t } = useI18n();
   const { mode, install } = useInstallApp();
-  const [hidden, setHidden] = useState(() => dismissible && read());
+  const [hidden, setHidden] = useState(() => (dismissible && read()) || (!!offerKey && readKey(offerKey)));
+
+  // offerKey : l'invite n'est proposée qu'une seule fois (ex. juste après la première réservation).
+  useEffect(() => {
+    if (offerKey && mode) writeKey(offerKey);
+  }, [offerKey, mode]);
+
   if (!mode || hidden) return null;
 
   const dismiss = () => {

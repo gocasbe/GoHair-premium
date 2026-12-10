@@ -13,6 +13,7 @@ import { useI18n } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { store, useSalonDayBookings, useStore } from '@/lib/store';
 import { scheduleReminderNotification } from '@/lib/notifications';
+import { InstallBanner } from '@/components/InstallBanner';
 import { colors, radius, shadow } from '@/lib/theme';
 
 const DAYS = 14;
@@ -233,6 +234,9 @@ export default function BookingScreen() {
               <Line icon="map-pin" label={t('book.where')} value={salon.name} />
               <Line icon="scissors" label={t('book.what')} value={chosen.map((s) => L(s.name, lang)).join(' · ')} />
             </Card>
+            <View style={{ alignSelf: 'stretch', marginTop: 16 }}>
+              <InstallBanner dismissible={false} offerKey="gohair-install-offered" />
+            </View>
           </View>
           <Button title={t('book.viewBookings')} size="lg" onPress={() => router.replace('/bookings')} />
           <Button title={t('book.home')} variant="ghost" onPress={() => router.replace('/home')} style={{ marginTop: 6 }} />
