@@ -6,6 +6,7 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { InstallBanner } from '@/components/InstallBanner';
+import { PromoBanner } from '@/components/PromoBanner';
 import { SalonCard } from '@/components/SalonCard';
 import { Button } from '@/components/ui/Button';
 import { Avatar, Chip, Empty, Input, SectionTitle } from '@/components/ui/Primitives';
@@ -59,6 +60,7 @@ export default function Home() {
           <Input icon="search" value={q} onChangeText={setQ} placeholder={t('home.search')} />
         </View>
         <InstallBanner />
+        <PromoBanner />
 
         {/* bandeau de réassurance + CTA principal */}
         <View style={[styles.hero, shadow.lift]}>

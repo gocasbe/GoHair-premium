@@ -10,6 +10,7 @@ import { Chip, Empty } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
 import { useI18n } from '@/lib/i18n';
 import { store, useStore } from '@/lib/store';
+import { colors } from '@/lib/theme';
 
 /** Réservations du client : à venir / passées, annulation et « réserver à nouveau ». */
 export default function Bookings() {
@@ -25,6 +26,9 @@ export default function Bookings() {
   const upcoming = mine.filter((b) => b.date >= today && b.status !== 'canceled' && b.status !== 'done').sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
   const past = mine.filter((b) => !upcoming.includes(b)).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
   const list = tab === 'upcoming' ? upcoming : past;
+
+  /** Annulation gratuite promise au client : jusqu'à 24 h avant le rendez-vous. */
+  const canCancel = (date: string, time: string) => dayjs(`${date}T${time}`).diff(dayjs(), 'hour', true) >= 24;
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingTop: insets.top + 16, paddingBottom: 32 }}>
@@ -42,17 +46,23 @@ export default function Bookings() {
             booking={b}
             footer={
               tab === 'upcoming' ? (
-                <Button
-                  title={t('bookings.cancel')}
-                  variant="danger"
-                  style={{ flex: 1, height: 42 }}
-                  onPress={() =>
-                    store
-                      .setBookingStatus(b.id, 'canceled')
-                      .then(() => toast(t('bookings.canceled'), 'success'))
-                      .catch(() => toast(t('admin.saveError'), 'error'))
-                  }
-                />
+                canCancel(b.date, b.time) ? (
+                  <Button
+                    title={t('bookings.cancel')}
+                    variant="danger"
+                    style={{ flex: 1, height: 42 }}
+                    onPress={() =>
+                      store
+                        .setBookingStatus(b.id, 'canceled')
+                        .then(() => toast(t('bookings.canceled'), 'success'))
+                        .catch(() => toast(t('admin.saveError'), 'error'))
+                    }
+                  />
+                ) : (
+                  <Text variant="small" color={colors.muted} style={{ flex: 1, alignSelf: 'center' }}>
+                    {t('bookings.cancelTooLate')}
+                  </Text>
+                )
               ) : (
                 <Button title={t('bookings.rebook')} variant="secondary" icon="rotate-cw" style={{ flex: 1, height: 42 }} onPress={() => router.push(`/booking?salon=${b.salonId}&services=${b.serviceIds.join(',')}`)} />
               )
