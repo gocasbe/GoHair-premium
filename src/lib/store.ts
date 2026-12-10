@@ -6,6 +6,11 @@ import { Booking, BookingStatus, Service, Staff, initialServices, initialStaff }
 import { auth } from './firebase';
 import {
   createBooking,
+  createPromo,
+  deletePromo,
+  setPromoActive,
+  subscribeToPromos,
+  type StoredPromo,
   deleteService,
   deleteStaff,
   saveService,
@@ -26,9 +31,9 @@ import { img } from './images';
  * Partagé entre l'espace client et l'espace admin : une réservation créée côté client
  * apparaît immédiatement dans le planning du gérant via Firestore.
  */
-type State = { bookings: Booking[]; services: Service[]; staff: Staff[]; favorites: string[]; ready: boolean };
+type State = { bookings: Booking[]; services: Service[]; staff: Staff[]; favorites: string[]; promos: StoredPromo[]; ready: boolean };
 
-let state: State = { bookings: [], services: initialServices, staff: initialStaff, favorites: [], ready: false };
+let state: State = { bookings: [], services: initialServices, staff: initialStaff, favorites: [], promos: [], ready: false };
 const listeners = new Set<() => void>();
 const FAVORITES_KEY = 'favorites';
 
@@ -131,6 +136,7 @@ export async function initializeStore() {
       staffInDb = staff.length > 0;
       commit({ staff: staffInDb ? staff : initialStaff });
     }),
+    subscribeToPromos((promos) => commit({ promos })),
   );
 
   commit({ ready: true });
@@ -179,6 +185,11 @@ export const store = {
     await seedStaff();
     await deleteStaff(id);
   },
+  /** Publie une promo : elle apparaît dans l'app de tous les clients connectés. */
+  publishPromo: (title: string, body: string) =>
+    createPromo({ title, body, active: true, createdAt: new Date().toISOString() }),
+  setPromoActive,
+  removePromo: deletePromo,
 };
 
 /** Tunnel de réservation : créneaux déjà pris dans ce salon ce jour-là. */
@@ -192,6 +203,12 @@ export function useAdminBookings() {
     const since = dayjs().subtract(7, 'day').format('YYYY-MM-DD');
     return watch(`since:${since}`, (cb) => subscribeToBookingsSince(since, cb));
   }, []);
+}
+
+/** Dernière promo active, affichée en haut de l'accueil client. */
+export function useActivePromo() {
+  const promos = useStore((s) => s.promos);
+  return promos.find((p) => p.active) ?? null;
 }
 
 export function useStore<T>(selector: (s: State) => T): T {

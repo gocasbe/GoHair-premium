@@ -1,4 +1,4 @@
-import { addDoc, collection, deleteDoc, doc, onSnapshot, query, setDoc, updateDoc, where, type DocumentData, type Query, type QuerySnapshot } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, setDoc, updateDoc, where, type DocumentData, type Query, type QuerySnapshot } from 'firebase/firestore';
 import { db } from './firebase';
 import type { Booking, Service, Staff } from './data';
 
@@ -11,6 +11,7 @@ import type { Booking, Service, Staff } from './data';
 const BOOKINGS = 'bookings';
 const SERVICES = 'services';
 const STAFF = 'staff';
+const PROMOS = 'promos';
 
 /** Firestore refuse les valeurs `undefined` : on les retire avant écriture. */
 const clean = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as DocumentData;
@@ -82,4 +83,37 @@ export async function deleteStaff(id: string): Promise<void> {
 
 export function subscribeToStaff(callback: (staff: Staff[]) => void): () => void {
   return onSnapshot(collection(db, STAFF), (snap) => callback(rows<Staff>(snap)), onError('staff'));
+}
+
+// === PROMOS ===
+
+export type StoredPromo = {
+  id: string;
+  title: string;
+  body: string;
+  /** ISO : date de publication */
+  createdAt: string;
+  /** Une promo désactivée reste dans l'historique mais ne s'affiche plus côté client. */
+  active: boolean;
+};
+
+export async function createPromo(p: Omit<StoredPromo, 'id'>): Promise<string> {
+  const ref = await addDoc(collection(db, PROMOS), clean(p));
+  return ref.id;
+}
+
+export async function setPromoActive(id: string, active: boolean): Promise<void> {
+  await updateDoc(doc(db, PROMOS, id), { active });
+}
+
+export async function deletePromo(id: string): Promise<void> {
+  await deleteDoc(doc(db, PROMOS, id));
+}
+
+export function subscribeToPromos(callback: (promos: StoredPromo[]) => void): () => void {
+  return onSnapshot(
+    query(collection(db, PROMOS), orderBy('createdAt', 'desc')),
+    (snap) => callback(rows<StoredPromo>(snap)),
+    onError('promos'),
+  );
 }
