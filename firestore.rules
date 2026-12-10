@@ -1,0 +1,88 @@
+rules_version = '2';
+
+// Règles Firestore de GoHair Premium.
+// Principe : rien n'est lisible sans être connecté, sauf le catalogue (prestations, équipe).
+// Seul un document users/{uid} avec role == 'admin' peut modifier les données du salon.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Profils ------------------------------------------------------------
+    match /users/{uid} {
+      // Chacun lit son profil ; le gérant lit tous les profils.
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      // À la création, le rôle est imposé à 'client' : impossible de se nommer admin.
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'client'
+        && request.resource.data.email == request.auth.token.email;
+      // Mise à jour : le rôle ne peut pas changer.
+      allow update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == resource.data.role;
+      allow delete: if false;
+    }
+
+    // Réservations -------------------------------------------------------
+    match /bookings/{bookingId} {
+      // Toute personne connectée peut lire le planning (le tunnel a besoin des créneaux pris).
+      // Pas de lecture anonyme.
+      allow get, list: if signedIn();
+
+      // Création : pour soi-même, au statut "pending", avec un montant positif.
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.total is number
+        && request.resource.data.total > 0
+        && request.resource.data.date is string
+        && request.resource.data.time is string;
+
+      // Le client peut seulement annuler sa réservation ; le gérant gère tous les statuts.
+      allow update: if isAdmin()
+        || (signedIn()
+            && resource.data.userId == request.auth.uid
+            && request.resource.data.status == 'canceled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']));
+
+      allow delete: if isAdmin();
+    }
+
+    // Catalogue : lisible par tous (avant connexion), modifiable par le gérant seul.
+    match /services/{serviceId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /staff/{staffId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Annonces / promos : publiées par le gérant, lues par les clients connectés.
+    match /promos/{promoId} {
+      allow read: if signedIn();
+      allow create: if isAdmin()
+        && request.resource.data.title is string
+        && request.resource.data.body is string
+        && request.resource.data.active == true;
+      allow update, delete: if isAdmin();
+    }
+
+    // Tout le reste est fermé par défaut.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
