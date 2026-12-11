@@ -10,7 +10,6 @@ import { Card, Chip, Header, Input } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
 import { L, SLOTS, fmtTime, salons } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
-import { useSession } from '@/lib/session';
 import { store, useSalonDayBookings, useStore } from '@/lib/store';
 import { scheduleReminderNotification } from '@/lib/notifications';
 import { InstallBanner } from '@/components/InstallBanner';
@@ -23,12 +22,11 @@ const DAYS = 14;
  * Les prestations sont déjà choisies sur la fiche salon : aucune saisie inutile.
  */
 export default function BookingScreen() {
-  const { salon: salonId, services: ids } = useLocalSearchParams<{ salon: string; services: string }>();
+  const { salon: salonId, services: ids, id: editingId } = useLocalSearchParams<{ salon: string; services: string; id?: string }>();
   const { t, lang, money } = useI18n();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const toast = useToast();
-  const { email } = useSession();
   const salon = salons.find((s) => s.id === salonId) ?? salons[0];
   const allServices = useStore((s) => s.services);
   const staff = useStore((s) => s.staff).filter((s) => s.active);
@@ -37,12 +35,17 @@ export default function BookingScreen() {
   const chosen = useMemo(() => allServices.filter((s) => (ids ?? '').split(',').includes(s.id)), [allServices, ids]);
   const total = chosen.reduce((n, s) => n + s.price, 0);
 
+  /** Modification d'un rendez-vous existant (bouton « Modifier » de Mes réservations). */
+  const editing = useMemo(() => bookings.find((b) => b.id === editingId), [bookings, editingId]);
   const [step, setStep] = useState(0);
-  const [day, setDay] = useState(dayjs().format('YYYY-MM-DD'));
-  const [time, setTime] = useState<string | null>(null);
-  const [staffId, setStaffId] = useState<string | null>(null);
+  const [day, setDay] = useState(editing?.date ?? dayjs().format('YYYY-MM-DD'));
+  const [time, setTime] = useState<string | null>(editing?.time ?? null);
+  const [staffId, setStaffId] = useState<string | null>(editing?.staffId ?? null);
   const [pay, setPay] = useState<'onsite' | 'card'>('onsite');
   const [note, setNote] = useState('');
+  const [name, setName] = useState(editing?.name ?? '');
+  const [phone, setPhone] = useState(editing?.phone ?? '');
+  const [errors, setErrors] = useState<{ name?: string; phone?: string }>({});
   const [saving, setSaving] = useState(false);
   useSalonDayBookings(salon.id, day);
 
@@ -77,9 +80,43 @@ export default function BookingScreen() {
 
   const confirm = async () => {
     if (!time || saving) return;
+    // le salon doit pouvoir joindre le client (téléphone + nom)
+    const e = {
+      name: name.trim().length >= 2 ? undefined : t('book.needName'),
+      phone: phone.replace(/\D/g, '').length >= 8 ? undefined : t('book.needPhone'),
+    };
+    setErrors(e);
+    if (e.name || e.phone) return;
     setSaving(true);
     try {
-      const id = await store.addBooking({ salonId: salon.id, customer: (email || 'client').split('@')[0], serviceIds: chosen.map((s) => s.id), staffId, date: day, time, status: 'pending', total, pay });
+      if (editingId) {
+        await store.editBooking(editingId, {
+          date: day,
+          time,
+          staffId,
+          serviceIds: chosen.map((s) => s.id),
+          total,
+          pay,
+          name: name.trim(),
+          phone: phone.trim(),
+          customer: name.trim(),
+        });
+        setStep(2);
+        return;
+      }
+      const id = await store.addBooking({
+        salonId: salon.id,
+        customer: name.trim(),
+        name: name.trim(),
+        phone: phone.trim(),
+        serviceIds: chosen.map((s) => s.id),
+        staffId,
+        date: day,
+        time,
+        status: 'pending',
+        total,
+        pay,
+      });
       // Programmer un rappel 24h avant le rendez-vous (un échec ici ne doit pas annuler la réservation)
       scheduleReminderNotification(id, salon.name, day, time).catch(() => {});
       setStep(2);
@@ -188,6 +225,15 @@ export default function BookingScreen() {
                 <Text variant="title">{money(total)}</Text>
               </View>
             </Card>
+
+            <Text variant="title" style={{ marginTop: 28, marginBottom: 6 }}>
+              {t('book.contact')}
+            </Text>
+            <Text variant="small" color={colors.muted} style={{ marginBottom: 14 }}>
+              {t('book.contactHint')}
+            </Text>
+            <Input label={t('book.name')} icon="user" value={name} onChangeText={setName} autoCapitalize="words" placeholder="Camille Martin" error={errors.name} />
+            <Input label={t('book.phone')} icon="phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="+32 470 12 34 56" error={errors.phone} />
 
             <Text variant="title" style={{ marginTop: 28, marginBottom: 14 }}>
               {t('book.payment')}

@@ -114,14 +114,19 @@ export async function scheduleReminderNotification(bookingId: string, salonName:
   if (!prefs.reminders) return;
 
   try {
-    // Pour la démo, notification immédiate (à améliorer avec trigger programmé)
+    // Rappel la veille à la même heure (24 h avant). Si le rendez-vous est plus proche,
+    // on ne programme rien : mieux vaut aucun rappel qu'une notification immédiate inutile.
+    const at = new Date(`${date}T${time}:00`);
+    const remindAt = new Date(at.getTime() - 24 * 60 * 60 * 1000);
+    if (Number.isNaN(at.getTime()) || remindAt.getTime() <= Date.now()) return;
+
     await Notifications.scheduleNotificationAsync({
       content: {
         title: 'Rappel de rendez-vous',
-        body: `Rendez-vous le ${date} à ${time} chez ${salonName}`,
+        body: `Rendez-vous demain à ${time} chez ${salonName}`,
         data: { type: 'reminder', bookingId },
       },
-      trigger: null,
+      trigger: { type: 'date', date: remindAt } as never,
     });
   } catch (error) {
     console.error('Error scheduling reminder notification:', error);

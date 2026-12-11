@@ -1,3 +1,4 @@
+import { Link } from 'expo-router';
 import dayjs from 'dayjs';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -47,6 +48,13 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
           <Text variant="small" weight="semibold" color={colors.accent} numberOfLines={1}>
             {salonName}
           </Text>
+          {b.phone ? (
+            <Link href={`tel:${b.phone.replace(/\s/g, '')}`} asChild>
+              <Text variant="small" color={colors.ink} numberOfLines={1} style={{ textDecorationLine: 'underline' }}>
+                {b.phone}
+              </Text>
+            </Link>
+          ) : null}
         </View>
         <View style={{ alignItems: 'flex-end', gap: 8 }}>
           <Text variant="heading">{money(b.total)}</Text>

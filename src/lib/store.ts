@@ -160,6 +160,8 @@ export const store = {
     return createBooking({ ...b, userId });
   },
   setBookingStatus: (id: string, status: BookingStatus) => updateBooking(id, { status }),
+  /** Déplacer ou modifier un rendez-vous existant (client, tant qu'il n'a pas commencé). */
+  editBooking: (id: string, patch: Partial<Omit<Booking, 'id' | 'mine' | 'userId'>>) => updateBooking(id, patch),
   toggleFavorite: async (id: string) => {
     const updated = state.favorites.includes(id) ? state.favorites.filter((f) => f !== id) : [...state.favorites, id];
     commit({ favorites: updated });

@@ -49,12 +49,21 @@ service cloud.firestore {
         && request.resource.data.date is string
         && request.resource.data.time is string;
 
-      // Le client peut seulement annuler sa réservation ; le gérant gère tous les statuts.
+      // Le gérant gère tous les statuts. Le client peut, tant que le rendez-vous n'a pas
+      // commencé : l'annuler, ou le déplacer (date, heure, coiffeur, prestations, coordonnées).
       allow update: if isAdmin()
         || (signedIn()
             && resource.data.userId == request.auth.uid
-            && request.resource.data.status == 'canceled'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']));
+            && resource.data.status in ['pending', 'confirmed']
+            && (
+              (request.resource.data.status == 'canceled'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']))
+              || (request.resource.data.status == resource.data.status
+                && request.resource.data.diff(resource.data).affectedKeys()
+                     .hasOnly(['date', 'time', 'staffId', 'serviceIds', 'total', 'pay', 'name', 'phone', 'customer'])
+                && request.resource.data.date is string
+                && request.resource.data.time is string)
+            ));
 
       allow delete: if isAdmin();
     }

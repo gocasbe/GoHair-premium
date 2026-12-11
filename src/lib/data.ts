@@ -27,6 +27,10 @@ export type Booking = {
   status: BookingStatus;
   total: number;
   pay: 'onsite' | 'card';
+  /** Nom donné à la réservation (le salon peut rappeler le client) */
+  name?: string;
+  /** Téléphone du client */
+  phone?: string;
 };
 
 export const SALON_ID = 'studio-lumiere'; // salon géré par l'espace admin

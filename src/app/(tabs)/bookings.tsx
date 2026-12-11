@@ -27,8 +27,8 @@ export default function Bookings() {
   const past = mine.filter((b) => !upcoming.includes(b)).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
   const list = tab === 'upcoming' ? upcoming : past;
 
-  /** Annulation gratuite promise au client : jusqu'à 24 h avant le rendez-vous. */
-  const canCancel = (date: string, time: string) => dayjs(`${date}T${time}`).diff(dayjs(), 'hour', true) >= 24;
+  /** Le client peut annuler ou modifier tant que le rendez-vous n'a pas commencé. */
+  const canCancel = (date: string, time: string) => dayjs(`${date}T${time}`).isAfter(dayjs());
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingTop: insets.top + 16, paddingBottom: 32 }}>
@@ -47,17 +47,26 @@ export default function Bookings() {
             footer={
               tab === 'upcoming' ? (
                 canCancel(b.date, b.time) ? (
-                  <Button
-                    title={t('bookings.cancel')}
-                    variant="danger"
-                    style={{ flex: 1, height: 42 }}
-                    onPress={() =>
-                      store
-                        .setBookingStatus(b.id, 'canceled')
-                        .then(() => toast(t('bookings.canceled'), 'success'))
-                        .catch(() => toast(t('admin.saveError'), 'error'))
-                    }
-                  />
+                  <View style={{ flex: 1, gap: 8 }}>
+                    <Button
+                      title={t('bookings.modify')}
+                      variant="secondary"
+                      icon="edit-2"
+                      style={{ height: 42 }}
+                      onPress={() => router.push(`/booking?salon=${b.salonId}&services=${b.serviceIds.join(',')}&id=${b.id}`)}
+                    />
+                    <Button
+                      title={t('bookings.cancel')}
+                      variant="danger"
+                      style={{ height: 42 }}
+                      onPress={() =>
+                        store
+                          .setBookingStatus(b.id, 'canceled')
+                          .then(() => toast(t('bookings.canceled'), 'success'))
+                          .catch(() => toast(t('admin.saveError'), 'error'))
+                      }
+                    />
+                  </View>
                 ) : (
                   <Text variant="small" color={colors.muted} style={{ flex: 1, alignSelf: 'center' }}>
                     {t('bookings.cancelTooLate')}
