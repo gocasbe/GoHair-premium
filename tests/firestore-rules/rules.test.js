@@ -8,6 +8,11 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 const SALON = 'studio-lumiere';
 const DAY = '2030-01-15';
 const slotId = (b) => `${b.salonId}_${b.date}_${b.time}_${b.staffId}`;
+const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const fromMin = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+/** Tranches de 30 min couvertes par une réservation (comme l'app). */
+const times = (b) => Array.from({ length: Math.max(1, Math.ceil(b.duration / 30)) }, (_, i) => fromMin(toMin(b.time) + i * 30));
+const locks = (b, id) => times(b).map((time) => ({ salonId: b.salonId, date: b.date, time, staffId: b.staffId, bookingId: id }));
 
 let env;
 const as = (uid) => env.authenticatedContext(uid, { email: `${uid}@test.be` }).firestore();
@@ -25,6 +30,7 @@ const booking = (uid, patch = {}) => ({
   time: '10:00',
   status: 'pending',
   total: 45,
+  duration: 60,
   pay: 'onsite',
   ...patch,
 });
@@ -34,7 +40,7 @@ const lock = (b, bookingId) => ({ salonId: b.salonId, date: b.date, time: b.time
 const book = (db, id, b, { withLock = true } = {}) => {
   const batch = writeBatch(db);
   batch.set(doc(db, 'bookings', id), b);
-  if (withLock) batch.set(doc(db, 'slots', slotId(b)), lock(b, id));
+  if (withLock) locks(b, id).forEach((l) => batch.set(doc(db, 'slots', slotId(l)), l));
   return batch.commit();
 };
 
@@ -63,7 +69,7 @@ const seedAlice = async () => {
     const db = ctx.firestore();
     const b = booking('alice');
     await setDoc(doc(db, 'bookings/b1'), b);
-    await setDoc(doc(db, 'slots', slotId(b)), lock(b, 'b1'));
+    for (const l of locks(b, 'b1')) await setDoc(doc(db, 'slots', slotId(l)), l);
   });
 };
 
@@ -72,8 +78,8 @@ describe('Création de réservation', () => {
     await assertSucceeds(book(as('alice'), 'b1', booking('alice')));
   });
 
-  it('accepte plusieurs prestations au bon prix', async () => {
-    await assertSucceeds(book(as('alice'), 'b1', booking('alice', { serviceIds: ['v1', 'v2'], total: 115 })));
+  it('accepte plusieurs prestations au bon prix et à la bonne durée', async () => {
+    await assertSucceeds(book(as('alice'), 'b1', booking('alice', { serviceIds: ['v1', 'v2'], total: 115, duration: 150 })));
   });
 
   it('refuse la double réservation du même créneau', async () => {
@@ -106,6 +112,36 @@ describe('Création de réservation', () => {
   it("refuse de réserver au nom de quelqu'un d'autre ou avec un statut confirmé", async () => {
     await assertFails(book(as('bob'), 'b1', booking('alice')));
     await assertFails(book(as('alice'), 'b1', booking('alice', { status: 'confirmed' })));
+  });
+
+  it('refuse une durée fausse ou absente', async () => {
+    await assertFails(book(as('alice'), 'b1', booking('alice', { duration: 30 })));
+    const { duration: _d, ...noDuration } = booking('alice');
+    const db = as('alice');
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'bookings/b2'), noDuration);
+    locks(booking('alice'), 'b2').forEach((l) => batch.set(doc(db, 'slots', slotId(l)), l));
+    await assertFails(batch.commit());
+  });
+
+  it('refuse un rendez-vous qui finit après la fermeture ou hors de la grille de 30 min', async () => {
+    await assertFails(book(as('alice'), 'b1', booking('alice', { time: '18:30' })));
+    await assertSucceeds(book(as('alice'), 'b2', booking('alice', { time: '18:00' })));
+    await assertFails(book(as('alice'), 'b3', booking('alice', { time: '10:15' })));
+    await assertFails(book(as('alice'), 'b4', booking('alice', { time: '08:30' })));
+  });
+
+  it('une coloration de 90 min bloque les créneaux suivants', async () => {
+    await assertSucceeds(book(as('alice'), 'b1', booking('alice', { serviceIds: ['v2'], total: 70, duration: 90 })));
+    await assertFails(book(as('bob'), 'b2', booking('bob', { time: '10:30' })));
+    await assertFails(book(as('bob'), 'b3', booking('bob', { time: '11:00', serviceIds: ['v2'], total: 70, duration: 90 })));
+    await assertSucceeds(book(as('bob'), 'b4', booking('bob', { time: '11:30' })));
+  });
+
+  it("refuse un verrou en dehors de la durée de la réservation", async () => {
+    await seedAlice();
+    const l = { salonId: SALON, date: DAY, time: '12:00', staffId: 'e1', bookingId: 'b1' };
+    await assertFails(setDoc(doc(as('alice'), 'slots', slotId(l)), l));
   });
 
   it('refuse un champ inattendu', async () => {
@@ -157,7 +193,7 @@ describe('Annulation', () => {
     const db = as('alice');
     const batch = writeBatch(db);
     batch.update(doc(db, 'bookings/b1'), { status: 'canceled' });
-    batch.delete(doc(db, 'slots', slotId(booking('alice'))));
+    locks(booking('alice'), 'b1').forEach((l) => batch.delete(doc(db, 'slots', slotId(l))));
     await assertSucceeds(batch.commit());
   });
 
@@ -183,24 +219,36 @@ describe('Annulation', () => {
     const db = as('boss');
     const batch = writeBatch(db);
     batch.update(doc(db, 'bookings/b1'), { status: 'canceled' });
-    batch.delete(doc(db, 'slots', slotId(booking('alice'))));
+    locks(booking('alice'), 'b1').forEach((l) => batch.delete(doc(db, 'slots', slotId(l))));
     await assertSucceeds(batch.commit());
   });
 });
 
 describe('Déplacement', () => {
+  /** Comme l'app : pose les verrous manquants, libère ceux qui ne sont plus couverts. */
   const move = (db, patch, { releaseOld = true } = {}) => {
-    const next = booking('alice', patch);
+    const before = locks(booking('alice'), 'b1').map(slotId);
+    const after = locks(booking('alice', patch), 'b1');
     const batch = writeBatch(db);
     batch.update(doc(db, 'bookings/b1'), patch);
-    batch.set(doc(db, 'slots', slotId(next)), lock(next, 'b1'));
-    if (releaseOld) batch.delete(doc(db, 'slots', slotId(booking('alice'))));
+    after.filter((l) => !before.includes(slotId(l))).forEach((l) => batch.set(doc(db, 'slots', slotId(l)), l));
+    if (releaseOld) before.filter((k) => !after.map(slotId).includes(k)).forEach((k) => batch.delete(doc(db, 'slots', k)));
     return batch.commit();
   };
 
   it('le client déplace son rendez-vous (nouveau verrou, ancien libéré)', async () => {
     await seedAlice();
     await assertSucceeds(move(as('alice'), { time: '11:00' }));
+  });
+
+  it('le client avance son rendez-vous sur un créneau qui chevauche l\u2019ancien', async () => {
+    await seedAlice();
+    await assertSucceeds(move(as('alice'), { time: '09:30' }));
+  });
+
+  it('le client recule son rendez-vous sur un créneau qui chevauche l\u2019ancien', async () => {
+    await seedAlice();
+    await assertSucceeds(move(as('alice'), { time: '10:30' }));
   });
 
   it("refuse un déplacement qui garde l'ancien créneau bloqué", async () => {
@@ -211,17 +259,17 @@ describe('Déplacement', () => {
   it('refuse un déplacement sur un créneau déjà pris', async () => {
     await seedAlice();
     await env.withSecurityRulesDisabled(async (ctx) => {
-      const b = booking('bob', { time: '11:00' });
+      const b = booking('bob', { time: '12:00' });
       await setDoc(doc(ctx.firestore(), 'bookings/b2'), b);
-      await setDoc(doc(ctx.firestore(), 'slots', slotId(b)), lock(b, 'b2'));
+      for (const l of locks(b, 'b2')) await setDoc(doc(ctx.firestore(), 'slots', slotId(l)), l);
     });
-    await assertFails(move(as('alice'), { time: '11:00' }));
+    await assertFails(move(as('alice'), { time: '11:30' }));
   });
 
   it('modifie les prestations au bon prix, refuse un prix faux', async () => {
     await seedAlice();
-    await assertFails(updateDoc(doc(as('alice'), 'bookings/b1'), { serviceIds: ['v2'], total: 45 }));
-    await assertSucceeds(updateDoc(doc(as('alice'), 'bookings/b1'), { serviceIds: ['v2'], total: 70 }));
+    await assertFails(move(as('alice'), { serviceIds: ['v2'], total: 45, duration: 90 }));
+    await assertSucceeds(move(as('alice'), { serviceIds: ['v2'], total: 70, duration: 90 }));
   });
 
   it('le client ne peut pas confirmer lui-même sa réservation', async () => {

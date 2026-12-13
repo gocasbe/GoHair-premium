@@ -46,6 +46,8 @@ export type Booking = {
   name?: string;
   /** Téléphone du client */
   phone?: string;
+  /** Durée totale en minutes (somme des prestations). Absente sur les anciennes réservations : 30 min. */
+  duration?: number;
 };
 
 /**
@@ -56,6 +58,24 @@ export type Booking = {
  */
 export type Slot = { id: string; salonId: string; date: string; time: string; staffId: string; bookingId: string };
 export const slotId = (b: { salonId: string; date: string; time: string; staffId: string }) => `${b.salonId}_${b.date}_${b.time}_${b.staffId}`;
+
+/** Pas du planning (minutes), ouverture et fermeture du salon. */
+export const SLOT_MINUTES = 30;
+export const OPENING = '09:00';
+export const CLOSING = '19:00';
+
+export const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+export const fromMinutes = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+/** Heure de fin d'un rendez-vous. */
+export const endTime = (time: string, duration = SLOT_MINUTES) => fromMinutes(toMinutes(time) + duration);
+/** Créneaux de 30 min occupés par un rendez-vous (au moins un). 90 min à 10:00 → 10:00, 10:30, 11:00. */
+export const coveredTimes = (time: string, duration = SLOT_MINUTES) =>
+  Array.from({ length: Math.max(1, Math.ceil(duration / SLOT_MINUTES)) }, (_, i) => fromMinutes(toMinutes(time) + i * SLOT_MINUTES));
+/** Le rendez-vous se termine avant la fermeture. */
+export const fitsBeforeClosing = (time: string, duration = SLOT_MINUTES) => toMinutes(time) + duration <= toMinutes(CLOSING);
+/** Identifiants des verrous d'une réservation (aucun si pas de coiffeur attribué : anciennes réservations). */
+export const slotIdsOf = (b: Pick<Booking, 'salonId' | 'date' | 'time' | 'staffId' | 'duration'>) =>
+  b.staffId ? coveredTimes(b.time, b.duration).map((time) => slotId({ salonId: b.salonId, date: b.date, time, staffId: b.staffId! })) : [];
 
 /** Nombre maximum de prestations par réservation (limite aussi imposée par les règles Firestore). */
 export const MAX_SERVICES = 5;
@@ -99,7 +119,7 @@ export const initialStaff: Staff[] = [
 /** Données de réservation vides (sans démo). */
 export const initialBookings: Booking[] = [];
 
-/** Créneaux de 30 min de 09:00 à 18:30. */
-export const SLOTS: string[] = Array.from({ length: 19 }, (_, i) => dayjs().startOf('day').hour(9).minute(i * 30).format('HH:mm'));
+/** Créneaux de 30 min de 09:00 à 18:30 (dernier départ possible pour une prestation de 30 min). */
+export const SLOTS: string[] = Array.from({ length: (toMinutes(CLOSING) - toMinutes(OPENING)) / SLOT_MINUTES }, (_, i) => fromMinutes(toMinutes(OPENING) + i * SLOT_MINUTES));
 /** Capacité simultanée du salon = nombre de coiffeurs actifs (au moins 1). */
 export const fmtTime = (t: string, lang: Lang) => (lang === 'fr' ? t.replace(':', ' h ').replace(' h 00', ' h') : dayjs(`2000-01-01 ${t}`).format('h:mm A'));

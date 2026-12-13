@@ -1,6 +1,6 @@
 import { addDoc, collection, deleteDoc, doc, getDocs, limit, onSnapshot, orderBy, query, runTransaction, setDoc, updateDoc, where, type DocumentData, type Query, type QuerySnapshot } from 'firebase/firestore';
 import { db } from './firebase';
-import { slotId, type Booking, type BookingStatus, type Service, type Slot, type Staff } from './data';
+import { coveredTimes, slotId, slotIdsOf, type Booking, type BookingStatus, type Service, type Slot, type Staff } from './data';
 
 /**
  * Accès Firestore (réservations, prestations, équipe).
@@ -34,23 +34,33 @@ export class SlotTakenError extends Error {
 }
 
 const slotRef = (key: string) => doc(db, SLOTS, key);
-type SlotKey = Pick<Booking, 'salonId' | 'date' | 'time'> & { staffId: string };
-const lockOf = (b: SlotKey, bookingId: string): Omit<Slot, 'id'> => ({ salonId: b.salonId, date: b.date, time: b.time, staffId: b.staffId, bookingId });
+type Lockable = Pick<StoredBooking, 'salonId' | 'date' | 'time' | 'duration'>;
+/** Verrous (un par tranche de 30 min) d'une réservation attribuée à `staffId`. */
+const locksOf = (b: Lockable, staffId: string, bookingId: string): (Omit<Slot, 'id'> & { key: string })[] =>
+  coveredTimes(b.time, b.duration).map((time) => ({
+    key: slotId({ salonId: b.salonId, date: b.date, time, staffId }),
+    salonId: b.salonId,
+    date: b.date,
+    time,
+    staffId,
+    bookingId,
+  }));
+const withoutKey = ({ key: _key, ...lock }: Omit<Slot, 'id'> & { key: string }) => lock;
 
 /**
- * Crée la réservation ET son verrou de créneau dans une seule transaction.
+ * Crée la réservation ET tous ses verrous (toute sa durée) dans une seule transaction.
  * `staffIds` : coiffeur·ses acceptables, par ordre de préférence (un seul si le client a choisi,
- * toute l'équipe sinon) ; le premier libre est attribué. Aucun libre : SlotTakenError.
+ * toute l'équipe sinon) ; le premier libre sur toute la durée est attribué. Aucun : SlotTakenError.
  */
 export async function createBooking(booking: Omit<StoredBooking, 'id' | 'staffId'>, staffIds: string[]): Promise<string> {
   const ref = doc(collection(db, BOOKINGS));
   await runTransaction(db, async (tx) => {
     for (const staffId of staffIds) {
-      const key = { ...booking, staffId };
-      const lock = slotRef(slotId(key));
-      if ((await tx.get(lock)).exists()) continue;
+      const locks = locksOf(booking, staffId, ref.id);
+      const snaps = await Promise.all(locks.map((l) => tx.get(slotRef(l.key))));
+      if (snaps.some((x) => x.exists())) continue;
       tx.set(ref, clean({ ...booking, staffId }));
-      tx.set(lock, lockOf(key, ref.id));
+      locks.forEach((l) => tx.set(slotRef(l.key), withoutKey(l)));
       return;
     }
     throw new SlotTakenError();
@@ -59,7 +69,7 @@ export async function createBooking(booking: Omit<StoredBooking, 'id' | 'staffId
 }
 
 /**
- * Déplacement / modification par le client : prend le nouveau verrou, libère l'ancien.
+ * Déplacement / modification par le client : prend les nouveaux verrous, libère ceux qui ne servent plus.
  * Les réservations créées avant les verrous (staffId absent) sont gérées : rien à libérer.
  */
 export async function moveBooking(id: string, patch: Omit<Partial<StoredBooking>, 'id' | 'staffId'>, staffIds: string[]): Promise<void> {
@@ -68,15 +78,20 @@ export async function moveBooking(id: string, patch: Omit<Partial<StoredBooking>
     const snap = await tx.get(ref);
     if (!snap.exists()) throw new Error('Booking not found');
     const before = snap.data() as StoredBooking;
-    const oldKey = before.staffId ? slotId({ ...before, staffId: before.staffId }) : null;
-    const oldLock = oldKey ? await tx.get(slotRef(oldKey)) : null;
+    const oldKeys = slotIdsOf(before);
+    const oldSnaps = await Promise.all(oldKeys.map((k) => tx.get(slotRef(k))));
+    const owned = new Set(oldKeys.filter((_, i) => oldSnaps[i].exists() && oldSnaps[i].data()?.bookingId === id));
     const next = { ...before, ...patch };
     for (const staffId of staffIds) {
-      const key = slotId({ ...next, staffId });
-      const lock = key === oldKey ? oldLock : await tx.get(slotRef(key));
-      if (lock?.exists() && lock.data().bookingId !== id) continue;
-      if (!lock?.exists()) tx.set(slotRef(key), lockOf({ ...next, staffId }, id));
-      if (oldKey && oldKey !== key && oldLock?.exists() && oldLock.data().bookingId === id) tx.delete(slotRef(oldKey));
+      const locks = locksOf(next, staffId, id);
+      const fresh = locks.filter((l) => !owned.has(l.key));
+      const snaps = await Promise.all(fresh.map((l) => tx.get(slotRef(l.key))));
+      if (snaps.some((x) => x.exists())) continue;
+      const keep = new Set(locks.map((l) => l.key));
+      fresh.forEach((l) => tx.set(slotRef(l.key), withoutKey(l)));
+      owned.forEach((k) => {
+        if (!keep.has(k)) tx.delete(slotRef(k));
+      });
       tx.update(ref, clean({ ...patch, staffId }));
       return;
     }
@@ -84,17 +99,18 @@ export async function moveBooking(id: string, patch: Omit<Partial<StoredBooking>
   });
 }
 
-/** Changement de statut (client : annulation ; gérant : tous). Une annulation libère le créneau. */
+/** Changement de statut (client : annulation ; gérant : tous). Une annulation libère tous les créneaux. */
 export async function setBookingStatus(id: string, status: BookingStatus): Promise<void> {
   const ref = doc(db, BOOKINGS, id);
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists()) throw new Error('Booking not found');
-    const b = snap.data() as StoredBooking;
-    if (status === 'canceled' && b.staffId) {
-      const key = slotId({ ...b, staffId: b.staffId });
-      const lock = await tx.get(slotRef(key));
-      if (lock.exists() && lock.data().bookingId === id) tx.delete(slotRef(key));
+    if (status === 'canceled') {
+      const keys = slotIdsOf(snap.data() as StoredBooking);
+      const locks = await Promise.all(keys.map((k) => tx.get(slotRef(k))));
+      keys.forEach((k, i) => {
+        if (locks[i].exists() && locks[i].data()?.bookingId === id) tx.delete(slotRef(k));
+      });
     }
     tx.update(ref, { status });
   });

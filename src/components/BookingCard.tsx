@@ -3,7 +3,7 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Badge, Card } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
-import { Booking, BookingStatus, L, fmtTime, salons } from '@/lib/data';
+import { Booking, BookingStatus, L, endTime, fmtTime, salons } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
 import { useStore } from '@/lib/store';
 import { colors } from '@/lib/theme';
@@ -33,7 +33,7 @@ export function BookingCard({ booking, footer }: { booking: Booking; footer?: Re
             {salon?.name}
           </Text>
           <Text variant="small" color={colors.muted} numberOfLines={1}>
-            {d.format('dddd')} · {fmtTime(booking.time, lang)}
+            {d.format('dddd')} · {fmtTime(booking.time, lang)}–{fmtTime(endTime(booking.time, booking.duration), lang)}
           </Text>
           <Text variant="small" color={colors.muted} numberOfLines={1}>
             {names}

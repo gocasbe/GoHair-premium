@@ -55,6 +55,9 @@ service cloud.firestore {
     function priceAt(ids, i) {
       return ids.size() > i ? svc(ids[i]).price : 0;
     }
+    function durationAt(ids, i) {
+      return ids.size() > i ? svc(ids[i]).duration : 0;
+    }
     function activeAt(ids, i) {
       return ids.size() <= i || svc(ids[i]).active == true;
     }
@@ -66,7 +69,30 @@ service cloud.firestore {
         && activeAt(b.serviceIds, 3) && activeAt(b.serviceIds, 4)
         && b.total is number
         && b.total == priceAt(b.serviceIds, 0) + priceAt(b.serviceIds, 1) + priceAt(b.serviceIds, 2)
-                     + priceAt(b.serviceIds, 3) + priceAt(b.serviceIds, 4);
+                     + priceAt(b.serviceIds, 3) + priceAt(b.serviceIds, 4)
+        && b.duration is int
+        && b.duration == durationAt(b.serviceIds, 0) + durationAt(b.serviceIds, 1) + durationAt(b.serviceIds, 2)
+                        + durationAt(b.serviceIds, 3) + durationAt(b.serviceIds, 4);
+    }
+
+    // Horaires : "HH:mm" → minutes. Créneaux de 30 min, ouverture 9 h, fin du rendez-vous au plus tard à 19 h.
+    function toMin(t) {
+      return int(t.split(':')[0]) * 60 + int(t.split(':')[1]);
+    }
+    function durationOf(b) {
+      return 'duration' in b && b.duration is int ? b.duration : 30;
+    }
+    function withinOpeningHours(b) {
+      return toMin(b.time) % 30 == 0
+        && toMin(b.time) >= 9 * 60
+        && toMin(b.time) + b.duration <= 19 * 60;
+    }
+    // Le verrou s correspond à une tranche de 30 min couverte par la réservation b (même salon, jour, coiffeur).
+    function covers(b, s) {
+      return b.staffId is string
+        && s.salonId == b.salonId && s.date == b.date && s.staffId == b.staffId
+        && toMin(s.time) >= toMin(b.time)
+        && toMin(s.time) < toMin(b.time) + durationOf(b);
     }
 
     function validBooking(b) {
@@ -78,7 +104,8 @@ service cloud.firestore {
         && b.customer is string && b.customer.size() <= 80
         && (!('name' in b) || (b.name is string && b.name.size() <= 80))
         && (!('phone' in b) || (b.phone is string && b.phone.size() <= 30))
-        && validServices(b);
+        && validServices(b)
+        && withinOpeningHours(b);
     }
 
     match /bookings/{bookingId} {
@@ -98,7 +125,7 @@ service cloud.firestore {
 
       // Création : pour soi-même, au statut "pending", prix exact, créneau verrouillé dans la même transaction.
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['salonId', 'customer', 'userId', 'serviceIds', 'staffId', 'date', 'time', 'status', 'total', 'pay', 'name', 'phone'])
+        && request.resource.data.keys().hasOnly(['salonId', 'customer', 'userId', 'serviceIds', 'staffId', 'date', 'time', 'status', 'total', 'duration', 'pay', 'name', 'phone'])
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.status == 'pending'
         && validBooking(request.resource.data)
@@ -116,10 +143,12 @@ service cloud.firestore {
                 && released(resource.data))
               || (request.resource.data.status == resource.data.status
                 && request.resource.data.diff(resource.data).affectedKeys()
-                     .hasOnly(['date', 'time', 'staffId', 'serviceIds', 'total', 'pay', 'name', 'phone', 'customer'])
+                     .hasOnly(['date', 'time', 'staffId', 'serviceIds', 'total', 'duration', 'pay', 'name', 'phone', 'customer'])
                 && validBooking(request.resource.data)
                 && lockedFor(request.resource.data)
-                && (slotKey(request.resource.data) == slotKey(resource.data) || released(resource.data)))
+                && (slotKey(request.resource.data) == slotKey(resource.data)
+                    || released(resource.data)
+                    || covers(request.resource.data, resource.data)))
             ))
         || isAdmin();
 
@@ -127,8 +156,10 @@ service cloud.firestore {
     }
 
     // Verrous de créneaux --------------------------------------------------
-    // Identifiant = salon_date_heure_coiffeur : un seul document possible par créneau,
-    // ce qui empêche la double réservation. Aucune donnée personnelle dedans.
+    // Identifiant = salon_date_heure_coiffeur : un seul document possible par tranche de 30 min,
+    // ce qui empêche la double réservation. Un rendez-vous de 90 min pose 3 verrous.
+    // Les règles vérifient le verrou de début ; les suivants doivent appartenir à une réservation
+    // qui couvre réellement cette tranche. Aucune donnée personnelle dedans.
     match /slots/{slotId} {
       allow read: if signedIn();
 
@@ -145,13 +176,14 @@ service cloud.firestore {
       allow delete: if (signedIn()
             && get(bookingPath(resource.data.bookingId)).data.userId == request.auth.uid
             && (getAfter(bookingPath(resource.data.bookingId)).data.status == 'canceled'
-                || slotKey(getAfter(bookingPath(resource.data.bookingId)).data) != slotId))
+                || !covers(getAfter(bookingPath(resource.data.bookingId)).data, resource.data)))
         || isAdmin();
     }
 
     function slotMatchesBooking(slotId, s, b) {
-      return slotKey(b) == slotId
-        && s.salonId == b.salonId && s.date == b.date && s.time == b.time && s.staffId == b.staffId
+      return s.time is string && s.time.matches('^[0-9]{2}:[0-9]{2}$')
+        && slotKey(s) == slotId
+        && covers(b, s)
         && b.status in ['pending', 'confirmed']
         && (b.userId == request.auth.uid || isAdmin());
     }

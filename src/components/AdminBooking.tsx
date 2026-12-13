@@ -8,7 +8,7 @@ import { useToast } from '@/components/ui/Feedback';
 import { Avatar, Badge, Card } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
 import { STATUS_TONE } from '@/components/BookingCard';
-import { Booking, L, fmtTime, mapsUrl, reviewUrl, salons } from '@/lib/data';
+import { Booking, L, endTime, fmtTime, mapsUrl, reviewUrl, salons } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
 import { store, useStore } from '@/lib/store';
 import { WhatsAppSheet } from '@/components/WhatsAppSheet';
@@ -48,7 +48,7 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
           </Text>
           <Text variant="small" color={colors.muted} numberOfLines={1}>
             {showDate ? `${dayjs(b.date).format('ddd D MMM')} · ` : ''}
-            {fmtTime(b.time, lang)} · {who}
+            {fmtTime(b.time, lang)}–{fmtTime(endTime(b.time, b.duration), lang)} · {who}
           </Text>
           <Text variant="small" color={colors.muted} numberOfLines={1}>
             {names}
