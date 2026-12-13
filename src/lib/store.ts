@@ -2,7 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { onAuthStateChanged } from 'firebase/auth';
 import dayjs from 'dayjs';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Booking, BookingStatus, Service, Slot, Staff, initialServices, initialStaff } from './data';
+import { Booking, BookingStatus, Service, Slot, Staff, initialServices, initialStaff, salons } from './data';
+import { syncReminders } from './notifications';
 import { auth } from './firebase';
 import {
   createBooking,
@@ -85,6 +86,17 @@ const watch = (key: string, subscribe: Subscribe) => {
 };
 let stopUserFeed: (() => void) | null = null;
 
+/** Dernière liste « Mes réservations » reçue : sert à recaler les rappels quand le réglage change. */
+let lastUserBookings: StoredBooking[] = [];
+const reminderList = (list: StoredBooking[]) =>
+  list.map((b) => ({ id: b.id, date: b.date, time: b.time, status: b.status, salonName: salons.find((s) => s.id === b.salonId)?.name ?? 'votre salon' }));
+const onUserBookings = (list: StoredBooking[]) => {
+  lastUserBookings = list;
+  syncReminders(reminderList(list));
+};
+/** Recalcule les rappels (ex. réglage « Rappels » activé / désactivé, autorisation accordée). */
+export const resyncReminders = () => syncReminders(reminderList(lastUserBookings));
+
 // Tant que Firestore n'a aucune prestation / aucun membre, on affiche le catalogue par défaut.
 // À la première modification par le gérant, ce catalogue est d'abord enregistré dans Firestore,
 // sinon ajouter une seule prestation ferait disparaître toutes les autres.
@@ -120,7 +132,16 @@ export async function initializeStore() {
       const uid = user?.uid ?? null;
       if (uid !== currentUid) {
         stopUserFeed?.();
-        stopUserFeed = uid ? watch(`user:${uid}`, (cb) => subscribeToUserBookings(uid, cb)) : null;
+        stopUserFeed = uid
+          ? watch(`user:${uid}`, (cb) =>
+              subscribeToUserBookings(uid, (list) => {
+                cb(list);
+                onUserBookings(list);
+              }),
+            )
+          : null;
+        // déconnexion : plus aucun rappel pour l'ancien compte sur cet appareil
+        if (!uid) onUserBookings([]);
       }
       currentUid = uid;
       publishBookings();

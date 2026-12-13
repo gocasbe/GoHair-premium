@@ -10,7 +10,7 @@ import { Avatar, Card, Toggle } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
 import { useI18n } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
-import { useStore } from '@/lib/store';
+import { resyncReminders, useStore } from '@/lib/store';
 import { getNotificationPreferences, setNotificationPreferences, requestNotificationPermission, type NotificationPreferences } from '@/lib/notifications';
 import { colors } from '@/lib/theme';
 
@@ -35,6 +35,7 @@ export default function Account() {
     const updated = { ...notificationPrefs, [key]: value };
     setNotificationPrefs(updated);
     await setNotificationPreferences(updated);
+    if (key === 'reminders') resyncReminders();
   };
 
   const logout = async () => {
