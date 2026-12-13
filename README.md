@@ -32,5 +32,18 @@ Une seule action par écran, CTA collé en bas avec total en direct, prestations
 ## Langues / données
 FR par défaut + EN (`src/lib/translations.ts`). Données factices belges (Mons) dans `src/lib/data.ts`, sans backend : remplacer `src/lib/store.ts` par des appels API (Supabase/Firebase…) quand le back-end est prêt.
 
+## Sécurité des données (Firestore)
+- **Réservations** : lisibles uniquement par le client concerné et le gérant (nom et téléphone protégés).
+- **Créneaux** : collection `slots`, un document par salon/jour/heure/coiffeur·se, sans donnée personnelle.
+  Son identifiant unique empêche la double réservation ; il est créé, déplacé ou libéré dans la même transaction que la réservation.
+  En « peu importe », le premier coiffeur libre est attribué automatiquement.
+- **Prix** : le total est recalculé par les règles à partir du catalogue `services` (5 prestations max, actives).
+- Tests : `npm run test:rules` (émulateur Firestore, Java requis).
+
+### Mise en production des règles (ordre important)
+1. Publier l'app, puis **ouvrir une fois l'espace gérant** : le catalogue par défaut est enregistré en base s'il est vide (les règles en ont besoin pour vérifier les prix).
+2. `npx firebase-tools deploy --only firestore:rules`
+3. Les réservations existantes restent lisibles et annulables ; elles n'ont pas de verrou de créneau (créé au premier déplacement).
+
 ## À prévoir
 Paiement réel (Stripe), notifications/rappels, upload d'images des prestations, photos réelles des salons (les visuels actuels viennent du template d'origine), statistiques avancées.

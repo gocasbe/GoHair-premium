@@ -1,8 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { onAuthStateChanged } from 'firebase/auth';
 import dayjs from 'dayjs';
-import { useEffect, useSyncExternalStore } from 'react';
-import { Booking, BookingStatus, Service, Staff, initialServices, initialStaff } from './data';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Booking, BookingStatus, Service, Slot, Staff, initialServices, initialStaff } from './data';
 import { auth } from './firebase';
 import {
   createBooking,
@@ -16,11 +16,13 @@ import {
   saveService,
   saveStaff,
   subscribeToBookingsSince,
-  subscribeToSalonDay,
+  seedServicesIfEmpty,
+  setBookingStatus,
+  subscribeToSalonDaySlots,
+  moveBooking,
   subscribeToServices,
   subscribeToStaff,
   subscribeToUserBookings,
-  updateBooking,
   type StoredBooking,
   type StoredService,
 } from './firestore';
@@ -153,15 +155,18 @@ export const store = {
     listeners.add(l);
     return () => listeners.delete(l);
   },
-  /** Crée la réservation pour l'utilisateur connecté et renvoie son identifiant Firestore. */
-  addBooking: async (b: Omit<Booking, 'id' | 'mine' | 'userId'>): Promise<string> => {
+  /**
+   * Crée la réservation pour l'utilisateur connecté et renvoie son identifiant Firestore.
+   * `staffIds` : coiffeur·ses acceptables ; le premier libre est attribué (SlotTakenError sinon).
+   */
+  addBooking: async (b: Omit<Booking, 'id' | 'mine' | 'userId' | 'staffId'>, staffIds: string[]): Promise<string> => {
     const userId = auth.currentUser?.uid;
     if (!userId) throw new Error('Not signed in');
-    return createBooking({ ...b, userId });
+    return createBooking({ ...b, userId }, staffIds);
   },
-  setBookingStatus: (id: string, status: BookingStatus) => updateBooking(id, { status }),
+  setBookingStatus: (id: string, status: BookingStatus) => setBookingStatus(id, status),
   /** Déplacer ou modifier un rendez-vous existant (client, tant qu'il n'a pas commencé). */
-  editBooking: (id: string, patch: Partial<Omit<Booking, 'id' | 'mine' | 'userId'>>) => updateBooking(id, patch),
+  editBooking: (id: string, patch: Partial<Omit<Booking, 'id' | 'mine' | 'userId' | 'staffId' | 'status'>>, staffIds: string[]) => moveBooking(id, patch, staffIds),
   toggleFavorite: async (id: string) => {
     const updated = state.favorites.includes(id) ? state.favorites.filter((f) => f !== id) : [...state.favorites, id];
     commit({ favorites: updated });
@@ -194,9 +199,26 @@ export const store = {
   removePromo: deletePromo,
 };
 
-/** Tunnel de réservation : créneaux déjà pris dans ce salon ce jour-là. */
-export function useSalonDayBookings(salonId: string, date: string) {
-  useEffect(() => watch(`day:${salonId}:${date}`, (cb) => subscribeToSalonDay(salonId, date, cb)), [salonId, date]);
+/**
+ * Tunnel de réservation : verrous des créneaux déjà pris dans ce salon ce jour-là.
+ * Lit la collection `slots` (aucune donnée personnelle), jamais les réservations des autres clients.
+ */
+export function useSalonDaySlots(salonId: string, date: string): { slots: Slot[]; loaded: boolean } {
+  const [data, setData] = useState<{ key: string; slots: Slot[] } | null>(null);
+  const key = `${salonId}:${date}`;
+  useEffect(() => subscribeToSalonDaySlots(salonId, date, (slots) => setData({ key, slots })), [salonId, date, key]);
+  return data?.key === key ? { slots: data.slots, loaded: true } : { slots: [], loaded: false };
+}
+
+/** Espace gérant : enregistre le catalogue par défaut en base s'il n'y est pas encore (contrôle des prix). */
+export function useSeedCatalog() {
+  useEffect(() => {
+    seedServicesIfEmpty(initialServices.map(({ image: _image, ...s }) => s))
+      .then((seeded) => {
+        if (seeded) servicesInDb = true;
+      })
+      .catch((error) => console.error('Catalog seed failed:', error));
+  }, []);
 }
 
 /** Espace admin : 7 derniers jours (statistiques) + tout ce qui est à venir (planning, demandes). */

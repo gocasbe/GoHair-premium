@@ -33,6 +33,18 @@ export type Booking = {
   phone?: string;
 };
 
+/**
+ * Verrou de créneau (collection `slots`) : un document par salon, jour, heure et coiffeur·se.
+ * Son identifiant est déterministe, donc deux clients ne peuvent pas créer le même :
+ * c'est ce qui empêche la double réservation (vérifié aussi par les règles Firestore).
+ * Il ne contient aucune donnée personnelle : tout client connecté peut le lire.
+ */
+export type Slot = { id: string; salonId: string; date: string; time: string; staffId: string; bookingId: string };
+export const slotId = (b: { salonId: string; date: string; time: string; staffId: string }) => `${b.salonId}_${b.date}_${b.time}_${b.staffId}`;
+
+/** Nombre maximum de prestations par réservation (limite aussi imposée par les règles Firestore). */
+export const MAX_SERVICES = 5;
+
 export const SALON_ID = 'studio-lumiere'; // salon géré par l'espace admin
 
 export const salons: Salon[] = [

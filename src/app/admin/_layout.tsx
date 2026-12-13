@@ -3,7 +3,7 @@ import { Tabs } from 'expo-router/js-tabs';
 import React from 'react';
 import { ColorValue, Platform } from 'react-native';
 import { useI18n } from '@/lib/i18n';
-import { useAdminBookings } from '@/lib/store';
+import { useAdminBookings, useSeedCatalog } from '@/lib/store';
 import { FONT, colors } from '@/lib/theme';
 
 const icon = (name: keyof typeof Feather.glyphMap) =>
@@ -16,6 +16,8 @@ export default function AdminLayout() {
   const { t } = useI18n();
   // une seule écoute des réservations pour tous les onglets admin, arrêtée en quittant l'espace admin
   useAdminBookings();
+  // les règles Firestore contrôlent les prix à partir du catalogue en base : il doit y exister
+  useSeedCatalog();
   return (
     <Tabs
       screenOptions={{

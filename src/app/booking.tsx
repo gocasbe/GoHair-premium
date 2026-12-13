@@ -10,7 +10,8 @@ import { Card, Chip, Header, Input } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
 import { L, SLOTS, fmtTime, salons } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
-import { store, useSalonDayBookings, useStore } from '@/lib/store';
+import { SlotTakenError } from '@/lib/firestore';
+import { store, useSalonDaySlots, useStore } from '@/lib/store';
 import { scheduleReminderNotification } from '@/lib/notifications';
 import { InstallBanner } from '@/components/InstallBanner';
 import { colors, radius, shadow } from '@/lib/theme';
@@ -41,21 +42,28 @@ export default function BookingScreen() {
   const [day, setDay] = useState(editing?.date ?? dayjs().format('YYYY-MM-DD'));
   const [time, setTime] = useState<string | null>(editing?.time ?? null);
   const [staffId, setStaffId] = useState<string | null>(editing?.staffId ?? null);
-  const [pay, setPay] = useState<'onsite' | 'card'>('onsite');
+  const [pay, setPay] = useState<'onsite' | 'card'>(editing?.pay ?? 'onsite');
   const [note, setNote] = useState('');
   const [name, setName] = useState(editing?.name ?? '');
   const [phone, setPhone] = useState(editing?.phone ?? '');
   const [errors, setErrors] = useState<{ name?: string; phone?: string }>({});
   const [saving, setSaving] = useState(false);
-  useSalonDayBookings(salon.id, day);
+  const { slots } = useSalonDaySlots(salon.id, day);
 
   const days = useMemo(() => Array.from({ length: DAYS }, (_, i) => dayjs().add(i, 'day')), []);
 
-  /** créneau indisponible : passé, ou capacité atteinte (tout le salon, ou le/la coiffeur·se choisi·e) */
+  /**
+   * Coiffeur·ses encore libres à cette heure (le/la choisi·e, ou toute l'équipe si « peu importe »).
+   * Le créneau du rendez-vous en cours de modification ne compte pas comme pris.
+   */
+  const freeStaff = (slot: string) => {
+    const busy = new Set(slots.filter((l) => l.time === slot && l.bookingId !== editingId).map((l) => l.staffId));
+    return (staffId ? [staffId] : staff.map((m) => m.id)).filter((id) => !busy.has(id));
+  };
+  /** créneau indisponible : passé, ou plus aucun·e coiffeur·se libre */
   const taken = (slot: string) => {
     if (day === dayjs().format('YYYY-MM-DD') && slot <= dayjs().format('HH:mm')) return true;
-    const at = bookings.filter((b) => b.salonId === salon.id && b.date === day && b.time === slot && b.status !== 'canceled');
-    return staffId ? at.some((b) => b.staffId === staffId) : at.length >= Math.max(1, staff.length);
+    return freeStaff(slot).length === 0;
   };
   const free = SLOTS.filter((s) => !taken(s));
   const morning = SLOTS.filter((s) => s < '12:00');
@@ -93,14 +101,13 @@ export default function BookingScreen() {
         await store.editBooking(editingId, {
           date: day,
           time,
-          staffId,
           serviceIds: chosen.map((s) => s.id),
           total,
           pay,
           name: name.trim(),
           phone: phone.trim(),
           customer: name.trim(),
-        });
+        }, freeStaff(time));
         setStep(2);
         return;
       }
@@ -110,17 +117,23 @@ export default function BookingScreen() {
         name: name.trim(),
         phone: phone.trim(),
         serviceIds: chosen.map((s) => s.id),
-        staffId,
         date: day,
         time,
         status: 'pending',
         total,
         pay,
-      });
+      }, freeStaff(time));
       // Programmer un rappel 24h avant le rendez-vous (un échec ici ne doit pas annuler la réservation)
       scheduleReminderNotification(id, salon.name, day, time).catch(() => {});
       setStep(2);
     } catch (error) {
+      if (error instanceof SlotTakenError) {
+        // pris entre-temps par un autre client : retour au choix du créneau
+        setTime(null);
+        setStep(0);
+        toast(t('book.slotTaken'), 'error');
+        return;
+      }
       console.error('addBooking failed:', error);
       toast(t('book.error'), 'error');
     } finally {

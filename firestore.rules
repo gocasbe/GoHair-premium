@@ -35,37 +35,125 @@ service cloud.firestore {
     }
 
     // Réservations -------------------------------------------------------
-    match /bookings/{bookingId} {
-      // Toute personne connectée peut lire le planning (le tunnel a besoin des créneaux pris).
-      // Pas de lecture anonyme.
-      allow get, list: if signedIn();
+    // Données personnelles (nom, téléphone) : visibles uniquement par le client concerné et le gérant.
+    // Les autres clients voient seulement les créneaux pris, via la collection `slots`.
 
-      // Création : pour soi-même, au statut "pending", avec un montant positif.
+    function slotKey(b) {
+      return b.salonId + '_' + b.date + '_' + b.time + '_' + b.staffId;
+    }
+    function slotPath(key) {
+      return /databases/$(database)/documents/slots/$(key);
+    }
+    function bookingPath(id) {
+      return /databases/$(database)/documents/bookings/$(id);
+    }
+
+    // Prix : le total doit être la somme des prix du catalogue (max 5 prestations, toutes actives).
+    function svc(id) {
+      return get(/databases/$(database)/documents/services/$(id)).data;
+    }
+    function priceAt(ids, i) {
+      return ids.size() > i ? svc(ids[i]).price : 0;
+    }
+    function activeAt(ids, i) {
+      return ids.size() <= i || svc(ids[i]).active == true;
+    }
+    function validServices(b) {
+      return b.serviceIds is list
+        && b.serviceIds.size() >= 1
+        && b.serviceIds.size() <= 5
+        && activeAt(b.serviceIds, 0) && activeAt(b.serviceIds, 1) && activeAt(b.serviceIds, 2)
+        && activeAt(b.serviceIds, 3) && activeAt(b.serviceIds, 4)
+        && b.total is number
+        && b.total == priceAt(b.serviceIds, 0) + priceAt(b.serviceIds, 1) + priceAt(b.serviceIds, 2)
+                     + priceAt(b.serviceIds, 3) + priceAt(b.serviceIds, 4);
+    }
+
+    function validBooking(b) {
+      return b.salonId is string && b.salonId.matches('^[a-z0-9-]{1,40}$')
+        && b.date is string && b.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && b.time is string && b.time.matches('^[0-9]{2}:[0-9]{2}$')
+        && b.staffId is string && b.staffId.matches('^[A-Za-z0-9_-]{1,40}$')
+        && b.pay in ['onsite', 'card']
+        && b.customer is string && b.customer.size() <= 80
+        && (!('name' in b) || (b.name is string && b.name.size() <= 80))
+        && (!('phone' in b) || (b.phone is string && b.phone.size() <= 30))
+        && validServices(b);
+    }
+
+    match /bookings/{bookingId} {
+      // Le verrou du créneau de cette réservation existe (après l'écriture) et lui appartient.
+      function lockedFor(b) {
+        return existsAfter(slotPath(slotKey(b)))
+          && getAfter(slotPath(slotKey(b))).data.bookingId == bookingId;
+      }
+      // L'ancien verrou a bien été libéré (ou n'a jamais existé : réservations antérieures aux verrous).
+      function released(old) {
+        return !(old.staffId is string)
+          || !existsAfter(slotPath(slotKey(old)))
+          || getAfter(slotPath(slotKey(old))).data.bookingId != bookingId;
+      }
+
+      allow get, list: if (signedIn() && resource.data.userId == request.auth.uid) || isAdmin();
+
+      // Création : pour soi-même, au statut "pending", prix exact, créneau verrouillé dans la même transaction.
       allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['salonId', 'customer', 'userId', 'serviceIds', 'staffId', 'date', 'time', 'status', 'total', 'pay', 'name', 'phone'])
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.status == 'pending'
-        && request.resource.data.total is number
-        && request.resource.data.total > 0
-        && request.resource.data.date is string
-        && request.resource.data.time is string;
+        && validBooking(request.resource.data)
+        && lockedFor(request.resource.data);
 
-      // Le gérant gère tous les statuts. Le client peut, tant que le rendez-vous n'a pas
-      // commencé : l'annuler, ou le déplacer (date, heure, coiffeur, prestations, coordonnées).
-      allow update: if isAdmin()
-        || (signedIn()
+      // Le client peut, tant que le rendez-vous est actif : l'annuler (en libérant le créneau),
+      // ou le déplacer / modifier (nouveau créneau verrouillé, ancien libéré, prix recontrôlé).
+      // Le gérant gère tous les statuts.
+      allow update: if (signedIn()
             && resource.data.userId == request.auth.uid
             && resource.data.status in ['pending', 'confirmed']
             && (
               (request.resource.data.status == 'canceled'
-                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']))
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+                && released(resource.data))
               || (request.resource.data.status == resource.data.status
                 && request.resource.data.diff(resource.data).affectedKeys()
                      .hasOnly(['date', 'time', 'staffId', 'serviceIds', 'total', 'pay', 'name', 'phone', 'customer'])
-                && request.resource.data.date is string
-                && request.resource.data.time is string)
-            ));
+                && validBooking(request.resource.data)
+                && lockedFor(request.resource.data)
+                && (slotKey(request.resource.data) == slotKey(resource.data) || released(resource.data)))
+            ))
+        || isAdmin();
 
       allow delete: if isAdmin();
+    }
+
+    // Verrous de créneaux --------------------------------------------------
+    // Identifiant = salon_date_heure_coiffeur : un seul document possible par créneau,
+    // ce qui empêche la double réservation. Aucune donnée personnelle dedans.
+    match /slots/{slotId} {
+      allow read: if signedIn();
+
+      // Créé avec (ou pour) une réservation active qui correspond exactement à ce créneau.
+      // Un verrou existant n'est jamais écrasé (pas de règle update).
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['salonId', 'date', 'time', 'staffId', 'bookingId'])
+        && request.resource.data.bookingId is string
+        && slotMatchesBooking(slotId, request.resource.data, getAfter(bookingPath(request.resource.data.bookingId)).data);
+
+      allow update: if false;
+
+      // Libéré par le client quand sa réservation est annulée ou déplacée, ou par le gérant.
+      allow delete: if (signedIn()
+            && get(bookingPath(resource.data.bookingId)).data.userId == request.auth.uid
+            && (getAfter(bookingPath(resource.data.bookingId)).data.status == 'canceled'
+                || slotKey(getAfter(bookingPath(resource.data.bookingId)).data) != slotId))
+        || isAdmin();
+    }
+
+    function slotMatchesBooking(slotId, s, b) {
+      return slotKey(b) == slotId
+        && s.salonId == b.salonId && s.date == b.date && s.time == b.time && s.staffId == b.staffId
+        && b.status in ['pending', 'confirmed']
+        && (b.userId == request.auth.uid || isAdmin());
     }
 
     // Catalogue : lisible par tous (avant connexion), modifiable par le gérant seul.

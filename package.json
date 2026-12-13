@@ -39,7 +39,8 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "export:web": "expo export --platform web && node scripts/pwa-postbuild.js",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "test:rules": "npm --prefix tests/firestore-rules install --no-audit --no-fund && npm --prefix tests/firestore-rules test"
   },
   "private": true
 }

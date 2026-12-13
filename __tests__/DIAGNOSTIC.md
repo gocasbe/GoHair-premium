@@ -1,111 +1,29 @@
-# Guide de diagnostic - Problème d'inscription
+# Guide de diagnostic — inscription et réservation
 
-## Étape 1 : Vérifier Firebase Console
+> ⚠️ **Ne jamais ouvrir la base à tous** (`allow read, write: if true`) pour « débloquer » un problème :
+> toutes les données clients (noms, téléphones, réservations) deviendraient publiques.
+> Les règles à utiliser sont celles du dépôt : `firestore.rules`.
 
-1. Allez sur https://console.firebase.google.com/
-2. Sélectionnez le projet "gohair-premium"
-3. Vérifiez **Authentication** → **Sign-in method** :
-   - "Email/Password" doit être activé ✓
-4. Vérifiez **Firestore Database** :
-   - La base de données doit exister
-   - Si elle n'existe pas, cliquez sur "Créer une base de données"
-   - Choisissez "Commencer en mode test"
-   - Sélectionnez une localisation (ex: europe-west)
+## 1. Vérifier la console Firebase (projet `gohair-premium`)
 
-## Étape 2 : Vérifier les règles Firestore
+- **Authentication → Sign-in method** : « Email/Password » (et Google si utilisé) activés.
+- **Firestore Database** : la base existe (région `europe-west`).
+- **Firestore → Règles** : identiques au fichier `firestore.rules` du dépôt.
+  Déploiement : `npx firebase-tools deploy --only firestore:rules`.
 
-Dans Firebase Console → Firestore Database → **Règles**, assurez-vous que les règles ressemblent à ceci :
+## 2. Vérifier les règles en local
 
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if true;
-    }
-  }
-}
+```bash
+npm run test:rules   # émulateur Firestore (Java requis), aucune donnée réelle touchée
 ```
 
-Si les règles sont différentes, elles bloquent l'écriture et empêchent la création de comptes.
+## 3. Lire l'erreur affichée dans la console du navigateur (F12)
 
-## Étape 3 : Tester dans la console du navigateur
-
-1. Ouvrez https://gohair-premium.vercel.app
-2. Appuyez sur F12 pour ouvrir la console
-3. Copiez et collez ce code :
-
-```javascript
-// Test de diagnostic Firebase
-(async () => {
-  console.log('=== Diagnostic Firebase ===');
-  
-  try {
-    // Importer les modules Firebase
-    const { initializeApp } = await import('firebase/app');
-    const { getAuth, createUserWithEmailAndPassword } = await import('firebase/auth');
-    const { getFirestore, setDoc, doc } = await import('firebase/firestore');
-    
-    // Configuration Firebase
-    const firebaseConfig = {
-      apiKey: "AIzaSyDbHRPM74YvzYeSRSxdUGpkvZXlrLoiyRQ",
-      authDomain: "gohair-premium.firebaseapp.com",
-      projectId: "gohair-premium",
-      storageBucket: "gohair-premium.firebasestorage.app",
-      messagingSenderId: "892768439164",
-      appId: "1:892768439164:web:e68049e506a28b376032f9"
-    };
-    
-    const app = initializeApp(firebaseConfig);
-    const auth = getAuth(app);
-    const db = getFirestore(app);
-    
-    console.log('✓ Firebase initialisé');
-    
-    // Test d'inscription
-    const testEmail = `test${Date.now()}@example.com`;
-    const testPassword = 'password123';
-    
-    console.log('Test d\'inscription avec:', testEmail);
-    
-    const userCredential = await createUserWithEmailAndPassword(auth, testEmail, testPassword);
-    console.log('✓ Utilisateur créé:', userCredential.user.uid);
-    
-    // Test d'écriture Firestore
-    await setDoc(doc(db, 'users', userCredential.user.uid), {
-      email: testEmail,
-      role: 'client',
-      createdAt: new Date().toISOString()
-    });
-    console.log('✓ Données utilisateur sauvegardées dans Firestore');
-    
-    console.log('=== Diagnostic réussi ===');
-  } catch (error) {
-    console.error('✗ Erreur:', error.code, error.message);
-  }
-})();
-```
-
-## Étape 4 : Solutions courantes
-
-### Erreur "FirebaseError: Missing or insufficient permissions"
-→ Les règles Firestore sont trop restrictives. Modifiez-les pour permettre l'écriture.
-
-### Erreur "FirebaseError: permission-denied"
-→ Vérifiez que Firestore est activé et que les règles permettent l'écriture.
-
-### Erreur "auth/email-already-in-use"
-→ Cet email existe déjà. Utilisez un autre email.
-
-### Erreur "auth/invalid-email"
-→ L'email n'est pas au bon format.
-
-### Erreur "auth/weak-password"
-→ Le mot de passe doit avoir au moins 6 caractères.
-
-## Étape 5 : Contact
-
-Si le problème persiste après ces vérifications :
-1. Notez l'erreur exacte de la console
-2. Vérifiez les règles Firestore
-3. Contactez le support ou vérifiez la documentation Firebase
+| Erreur | Cause probable |
+|---|---|
+| `auth/email-already-in-use` | Un compte existe déjà avec cet e-mail |
+| `auth/invalid-email` | Format d'e-mail invalide |
+| `auth/weak-password` | Mot de passe de moins de 6 caractères |
+| `permission-denied` à l'inscription | Profil `users/{uid}` envoyé avec un rôle autre que `client`, ou e-mail différent de celui du compte |
+| `permission-denied` à la réservation | Catalogue absent de Firestore (ouvrir une fois l'espace gérant), prix ou prestation invalide, ou règles en ligne différentes du dépôt |
+| « Ce créneau vient d'être réservé » | Normal : un autre client a pris le créneau juste avant |

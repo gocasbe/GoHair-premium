@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Feedback';
 import { Avatar, IconButton, SectionTitle } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
-import { L, salons } from '@/lib/data';
+import { L, MAX_SERVICES, salons } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
 import { store, useStore } from '@/lib/store';
 import { colors, radius, shadow } from '@/lib/theme';
@@ -29,7 +29,10 @@ export default function SalonScreen() {
 
   const chosen = services.filter((s) => sel.includes(s.id));
   const total = chosen.reduce((n, s) => n + s.price, 0);
-  const toggle = (sid: string) => setSel((x) => (x.includes(sid) ? x.filter((i) => i !== sid) : [...x, sid]));
+  const toggle = (sid: string) => {
+    if (!sel.includes(sid) && sel.length >= MAX_SERVICES) return toast(t('salon.max', { n: MAX_SERVICES }), 'error');
+    setSel((x) => (x.includes(sid) ? x.filter((i) => i !== sid) : [...x, sid]));
+  };
 
   return (
     <View style={{ flex: 1 }}>

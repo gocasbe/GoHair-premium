@@ -1,6 +1,6 @@
-import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, setDoc, updateDoc, where, type DocumentData, type Query, type QuerySnapshot } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, getDocs, limit, onSnapshot, orderBy, query, runTransaction, setDoc, updateDoc, where, type DocumentData, type Query, type QuerySnapshot } from 'firebase/firestore';
 import { db } from './firebase';
-import type { Booking, Service, Staff } from './data';
+import { slotId, type Booking, type BookingStatus, type Service, type Slot, type Staff } from './data';
 
 /**
  * Accès Firestore (réservations, prestations, équipe).
@@ -12,6 +12,7 @@ const BOOKINGS = 'bookings';
 const SERVICES = 'services';
 const STAFF = 'staff';
 const PROMOS = 'promos';
+const SLOTS = 'slots';
 
 /** Firestore refuse les valeurs `undefined` : on les retire avant écriture. */
 const clean = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as DocumentData;
@@ -24,14 +25,88 @@ const onError = (what: string) => (error: Error) => console.error(`[firestore] $
 
 export type StoredBooking = Omit<Booking, 'mine'>;
 
-export async function createBooking(booking: Omit<StoredBooking, 'id'>): Promise<string> {
-  const ref = await addDoc(collection(db, BOOKINGS), clean(booking));
+/** Le créneau demandé vient d'être pris par quelqu'un d'autre. */
+export class SlotTakenError extends Error {
+  constructor() {
+    super('slot-taken');
+    this.name = 'SlotTakenError';
+  }
+}
+
+const slotRef = (key: string) => doc(db, SLOTS, key);
+type SlotKey = Pick<Booking, 'salonId' | 'date' | 'time'> & { staffId: string };
+const lockOf = (b: SlotKey, bookingId: string): Omit<Slot, 'id'> => ({ salonId: b.salonId, date: b.date, time: b.time, staffId: b.staffId, bookingId });
+
+/**
+ * Crée la réservation ET son verrou de créneau dans une seule transaction.
+ * `staffIds` : coiffeur·ses acceptables, par ordre de préférence (un seul si le client a choisi,
+ * toute l'équipe sinon) ; le premier libre est attribué. Aucun libre : SlotTakenError.
+ */
+export async function createBooking(booking: Omit<StoredBooking, 'id' | 'staffId'>, staffIds: string[]): Promise<string> {
+  const ref = doc(collection(db, BOOKINGS));
+  await runTransaction(db, async (tx) => {
+    for (const staffId of staffIds) {
+      const key = { ...booking, staffId };
+      const lock = slotRef(slotId(key));
+      if ((await tx.get(lock)).exists()) continue;
+      tx.set(ref, clean({ ...booking, staffId }));
+      tx.set(lock, lockOf(key, ref.id));
+      return;
+    }
+    throw new SlotTakenError();
+  });
   return ref.id;
 }
 
-export async function updateBooking(id: string, data: Partial<Omit<StoredBooking, 'id'>>): Promise<void> {
-  await updateDoc(doc(db, BOOKINGS, id), clean(data));
+/**
+ * Déplacement / modification par le client : prend le nouveau verrou, libère l'ancien.
+ * Les réservations créées avant les verrous (staffId absent) sont gérées : rien à libérer.
+ */
+export async function moveBooking(id: string, patch: Omit<Partial<StoredBooking>, 'id' | 'staffId'>, staffIds: string[]): Promise<void> {
+  const ref = doc(db, BOOKINGS, id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('Booking not found');
+    const before = snap.data() as StoredBooking;
+    const oldKey = before.staffId ? slotId({ ...before, staffId: before.staffId }) : null;
+    const oldLock = oldKey ? await tx.get(slotRef(oldKey)) : null;
+    const next = { ...before, ...patch };
+    for (const staffId of staffIds) {
+      const key = slotId({ ...next, staffId });
+      const lock = key === oldKey ? oldLock : await tx.get(slotRef(key));
+      if (lock?.exists() && lock.data().bookingId !== id) continue;
+      if (!lock?.exists()) tx.set(slotRef(key), lockOf({ ...next, staffId }, id));
+      if (oldKey && oldKey !== key && oldLock?.exists() && oldLock.data().bookingId === id) tx.delete(slotRef(oldKey));
+      tx.update(ref, clean({ ...patch, staffId }));
+      return;
+    }
+    throw new SlotTakenError();
+  });
 }
+
+/** Changement de statut (client : annulation ; gérant : tous). Une annulation libère le créneau. */
+export async function setBookingStatus(id: string, status: BookingStatus): Promise<void> {
+  const ref = doc(db, BOOKINGS, id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('Booking not found');
+    const b = snap.data() as StoredBooking;
+    if (status === 'canceled' && b.staffId) {
+      const key = slotId({ ...b, staffId: b.staffId });
+      const lock = await tx.get(slotRef(key));
+      if (lock.exists() && lock.data().bookingId === id) tx.delete(slotRef(key));
+    }
+    tx.update(ref, { status });
+  });
+}
+
+/** Créneaux pris dans un salon pour un jour (tunnel de réservation) : aucune donnée personnelle. */
+export const subscribeToSalonDaySlots = (salonId: string, date: string, callback: (slots: Slot[]) => void) =>
+  onSnapshot(
+    query(collection(db, SLOTS), where('salonId', '==', salonId), where('date', '==', date)),
+    (snap) => callback(rows<Slot>(snap)),
+    onError('slots/day'),
+  );
 
 /**
  * Lectures ciblées (plan gratuit Firebase : 50 000 lectures / jour) : on ne charge jamais
@@ -45,10 +120,6 @@ const listen = (q: Query<DocumentData>, what: string, callback: Listener) =>
 /** Réservations d'un client (« Mes réservations », compteur du profil). */
 export const subscribeToUserBookings = (userId: string, callback: Listener) =>
   listen(query(collection(db, BOOKINGS), where('userId', '==', userId)), 'bookings/user', callback);
-
-/** Occupation d'un salon pour un jour (créneaux déjà pris dans le tunnel de réservation). */
-export const subscribeToSalonDay = (salonId: string, date: string, callback: Listener) =>
-  listen(query(collection(db, BOOKINGS), where('salonId', '==', salonId), where('date', '==', date)), 'bookings/day', callback);
 
 /** Espace admin : toutes les réservations à partir d'une date (historique récent + à venir). */
 export const subscribeToBookingsSince = (date: string, callback: Listener) =>
@@ -65,6 +136,19 @@ export async function saveService({ id, ...data }: StoredService): Promise<void>
 
 export async function deleteService(id: string): Promise<void> {
   await deleteDoc(doc(db, SERVICES, id));
+}
+
+/**
+ * Les règles Firestore vérifient le prix d'une réservation à partir des documents `services` :
+ * le catalogue doit donc exister en base. Appelé à l'ouverture de l'espace gérant.
+ * On vérifie la base elle-même (pas l'état local, qui peut ne pas être encore chargé)
+ * pour ne jamais écraser des prix déjà modifiés par le gérant.
+ */
+export async function seedServicesIfEmpty(services: StoredService[]): Promise<boolean> {
+  const existing = await getDocs(query(collection(db, SERVICES), limit(1)));
+  if (!existing.empty) return false;
+  await Promise.all(services.map(saveService));
+  return true;
 }
 
 export function subscribeToServices(callback: (services: StoredService[]) => void): () => void {
