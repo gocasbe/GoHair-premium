@@ -8,7 +8,22 @@ export type LText = { fr: string; en: string };
 export const L = (v: LText | string, lang: Lang) => (typeof v === 'string' ? v : v[lang]);
 
 export type Category = 'women' | 'men' | 'kids' | 'care';
-export type Salon = { id: string; name: string; area: string; address: string; image: ImageSource; rating: number; reviews: number; tags: Category[]; open: LText };
+export type Salon = {
+  id: string;
+  name: string;
+  area: string;
+  address: string;
+  image: ImageSource;
+  rating: number;
+  reviews: number;
+  tags: Category[];
+  open: LText;
+  /**
+   * Identifiant Google de la fiche du salon (Place ID, ex. « ChIJ… »), pour ouvrir directement
+   * le formulaire d'avis. À trouver sur https://developers.google.com/maps/documentation/places/web-service/place-id
+   */
+  googlePlaceId?: string;
+};
 export type Service = { id: string; name: LText; category: Category; price: number; duration: number; image: ImageSource; active: boolean };
 export type Staff = { id: string; name: string; role: LText; rating: number; active: boolean };
 export type BookingStatus = 'pending' | 'confirmed' | 'done' | 'canceled';
@@ -47,6 +62,13 @@ export const MAX_SERVICES = 5;
 
 /** Lien Google Maps (recherche par nom + adresse : ouvre la fiche du salon s'il y en a une). */
 export const mapsUrl = (s: Pick<Salon, 'name' | 'address'>) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${s.name}, ${s.address}`)}`;
+
+/**
+ * Lien pour laisser un avis Google : formulaire d'avis direct si le Place ID est connu,
+ * sinon la fiche Maps du salon (onglet « Avis » à un geste).
+ */
+export const reviewUrl = (s: Pick<Salon, 'name' | 'address' | 'googlePlaceId'>) =>
+  s.googlePlaceId ? `https://search.google.com/local/writereview?placeid=${encodeURIComponent(s.googlePlaceId)}` : mapsUrl(s);
 
 export const SALON_ID = 'studio-lumiere'; // salon géré par l'espace admin
 

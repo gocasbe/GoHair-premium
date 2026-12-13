@@ -37,14 +37,18 @@ function suggested(b: Booking): Template {
  * Choix d'un message WhatsApp prérempli pour un client.
  * Le message reste modifiable dans WhatsApp avant l'envoi.
  */
-export function WhatsAppSheet({ booking: b, customer, salon, maps, phone, onClose }: { booking: Booking; customer: string; salon: string; maps: string | null; phone: string; onClose: () => void }) {
+export function WhatsAppSheet({ booking: b, customer, salon, maps, review, phone, onClose }: { booking: Booking; customer: string; salon: string; maps: string | null; review: string | null; phone: string; onClose: () => void }) {
   const { t, lang } = useI18n();
   const toast = useToast();
   const first = suggested(b);
   const order = [first, ...TEMPLATES.filter((k) => k !== first)];
   const vars = { name: customer.split(' ')[0], salon, date: dayjs(b.date).format('dddd D MMMM'), time: fmtTime(b.time, lang) };
-  /** Texte final ; le rappel se termine par l'itinéraire (Google Maps) quand l'adresse du salon est connue. */
-  const message = (k: Template) => t(`admin.wa.${k}.text`, vars) + (k === 'reminder' && maps ? `\n\n${t('admin.wa.route', { url: maps })}` : '');
+  /** Lien ajouté en fin de message : itinéraire pour le rappel, avis Google pour le remerciement. */
+  const extra: Partial<Record<Template, { text: string; hint: string; icon: keyof typeof Feather.glyphMap }>> = {
+    ...(maps ? { reminder: { text: t('admin.wa.route', { url: maps }), hint: t('admin.wa.withMaps'), icon: 'map-pin' } } : {}),
+    ...(review ? { thanks: { text: t('admin.wa.review', { url: review }), hint: t('admin.wa.withReview'), icon: 'star' } } : {}),
+  };
+  const message = (k: Template) => t(`admin.wa.${k}.text`, vars) + (extra[k] ? `\n\n${extra[k].text}` : '');
 
   const send = (k: Template) => {
     const url = whatsappUrl(phone, message(k));
@@ -69,11 +73,11 @@ export function WhatsAppSheet({ booking: b, customer, salon, maps, phone, onClos
               <Text variant="small" color={colors.muted} numberOfLines={2}>
                 {t(`admin.wa.${k}.text`, vars)}
               </Text>
-              {k === 'reminder' && maps ? (
+              {extra[k] ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                  <Feather name="map-pin" size={12} color={colors.accent} />
+                  <Feather name={extra[k].icon} size={12} color={colors.accent} />
                   <Text variant="small" weight="semibold" color={colors.accent} style={{ fontSize: 12 }}>
-                    {t('admin.wa.withMaps')}
+                    {extra[k].hint}
                   </Text>
                 </View>
               ) : null}
