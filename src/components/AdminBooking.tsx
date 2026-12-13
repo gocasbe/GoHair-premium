@@ -1,8 +1,8 @@
 import { FontAwesome } from '@expo/vector-icons';
 import { Link } from 'expo-router';
 import dayjs from 'dayjs';
-import React from 'react';
-import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Feedback';
 import { Avatar, Badge, Card } from '@/components/ui/Primitives';
@@ -11,7 +11,8 @@ import { STATUS_TONE } from '@/components/BookingCard';
 import { Booking, L, fmtTime, salons } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
 import { store, useStore } from '@/lib/store';
-import { whatsappUrl } from '@/lib/phone';
+import { WhatsAppSheet } from '@/components/WhatsAppSheet';
+import { toInternational } from '@/lib/phone';
 import { colors } from '@/lib/theme';
 
 /** Ligne de réservation du back-office, avec actions de traitement selon le statut. */
@@ -25,10 +26,9 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
   const salonName = salons.find((s) => s.id === b.salonId)?.name ?? b.salonId;
   const customer = b.customer.split(' ').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
 
-  // message prérempli : le gérant n'a plus qu'à compléter et envoyer
-  const whatsapp = b.phone
-    ? whatsappUrl(b.phone, t('admin.waMessage', { name: customer.split(' ')[0], salon: salonName, date: dayjs(b.date).format('dddd D MMMM'), time: fmtTime(b.time, lang) }))
-    : null;
+  // bouton visible seulement si le numéro est exploitable par WhatsApp ; le choix du message se fait dans la feuille
+  const whatsapp = !!b.phone && !!toInternational(b.phone);
+  const [waOpen, setWaOpen] = useState(false);
 
   const set = (status: Booking['status'], msg: string) => {
     store
@@ -64,7 +64,7 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
               </Link>
               {whatsapp ? (
                 <Pressable
-                  onPress={() => Linking.openURL(whatsapp).catch(() => toast(t('admin.waError'), 'error'))}
+                  onPress={() => setWaOpen(true)}
                   accessibilityRole="link"
                   accessibilityLabel={t('admin.waLabel', { name: customer })}
                   hitSlop={10}
@@ -84,6 +84,7 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
           <Badge label={t(`status.${b.status}`)} tone={STATUS_TONE[b.status]} />
         </View>
       </View>
+      {waOpen && b.phone ? <WhatsAppSheet booking={b} customer={customer} salon={salonName} phone={b.phone} onClose={() => setWaOpen(false)} /> : null}
       {b.status === 'pending' ? (
         <View style={styles.actions}>
           <Button title={t('admin.refuse')} variant="danger" style={{ flex: 1, height: 42 }} onPress={() => set('canceled', t('admin.refused'))} />
