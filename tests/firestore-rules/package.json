@@ -1,10 +1,10 @@
 {
   "name": "gohair-firestore-rules-tests",
   "private": true,
-  "description": "Tests des règles Firestore sur l'émulateur (projet séparé : @firebase/rules-unit-testing exige firebase 12).",
+  "description": "Tests des règles Firestore et de l'envoi des notifications (api/notify.ts) sur les émulateurs Firebase.",
   "type": "module",
   "scripts": {
-    "test": "firebase emulators:exec --only firestore --project demo-gohair --config ../../firebase.json \"node --test\""
+    "test": "firebase emulators:exec --only firestore,auth --project demo-gohair --config ../../firebase.json \"node --test --test-concurrency=1\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.2",

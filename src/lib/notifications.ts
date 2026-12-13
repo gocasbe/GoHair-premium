@@ -65,48 +65,6 @@ export async function requestNotificationPermission(): Promise<boolean> {
   }
 }
 
-/**
- * Envoyer une notification locale pour une promo
- */
-export async function sendPromoNotification(title: string, body: string): Promise<void> {
-  const prefs = await getNotificationPreferences();
-  if (!prefs.promos) return;
-
-  try {
-    await Notifications.scheduleNotificationAsync({
-      content: {
-        title,
-        body,
-        data: { type: 'promo' },
-      },
-      trigger: null, // Immédiat
-    });
-  } catch (error) {
-    console.error('Error sending promo notification:', error);
-  }
-}
-
-/**
- * Envoyer une notification locale pour une disponibilité
- */
-export async function sendAvailabilityNotification(salonName: string, stylist: string, time: string): Promise<void> {
-  const prefs = await getNotificationPreferences();
-  if (!prefs.availability) return;
-
-  try {
-    await Notifications.scheduleNotificationAsync({
-      content: {
-        title: 'Nouvelle disponibilité',
-        body: `${stylist} est disponible à ${time} chez ${salonName}`,
-        data: { type: 'availability', salonName, stylist, time },
-      },
-      trigger: null, // Immédiat
-    });
-  } catch (error) {
-    console.error('Error sending availability notification:', error);
-  }
-}
-
 /** Réservation vue par la synchronisation des rappels. */
 export type ReminderBooking = { id: string; date: string; time: string; status: string; salonName: string };
 

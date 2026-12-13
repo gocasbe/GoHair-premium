@@ -209,6 +209,23 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
+    // Appareils inscrits aux notifications push --------------------------
+    // Chaque client ne voit et ne gère que ses appareils. L'envoi se fait côté serveur (api/notify.ts),
+    // qui lit cette collection avec le SDK Admin (hors règles).
+    match /pushTokens/{tokenId} {
+      function validDevice(d) {
+        return d.keys().hasOnly(['userId', 'type', 'token', 'subscription', 'prefs', 'lang', 'updatedAt'])
+          && d.userId == request.auth.uid
+          && d.type in ['expo', 'web']
+          && d.prefs is map
+          && d.prefs.keys().hasOnly(['promos', 'availability'])
+          && d.prefs.promos is bool && d.prefs.availability is bool;
+      }
+      allow read, delete: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if signedIn() && validDevice(request.resource.data);
+      allow update: if signedIn() && resource.data.userId == request.auth.uid && validDevice(request.resource.data);
+    }
+
     // Tout le reste est fermé par défaut.
     match /{document=**} {
       allow read, write: if false;

@@ -45,5 +45,24 @@ FR par défaut + EN (`src/lib/translations.ts`). Données factices belges (Mons)
 2. `npx firebase-tools deploy --only firestore:rules`
 3. Les réservations existantes restent lisibles et annulables ; elles n'ont pas de verrou de créneau (créé au premier déplacement).
 
+## Rendez-vous, rappels et notifications
+- **Durée** : un rendez-vous bloque tous ses créneaux de 30 min chez le même coiffeur (coloration 90 min = 3 créneaux), entre 9 h et 19 h. Les règles Firestore le vérifient.
+- **Rappel la veille** (app iOS/Android) : programmé, déplacé ou supprimé automatiquement à partir de « Mes réservations » (annulation, modification, refus du salon, déconnexion).
+- **Notifications du salon** (promo publiée, créneau libéré) : vraies notifications push vers les clients qui les acceptent (écran Compte → Activer), via la fonction Vercel `api/notify.ts`.
+  - Web app : Web Push ; sur iPhone, uniquement depuis l'app installée sur l'écran d'accueil (iOS 16.4+).
+  - App iOS/Android : Expo Push, nécessite un projet EAS (`npx eas-cli@latest init` ajoute `extra.eas.projectId` dans app.json) et un build de développement ou de production (pas Expo Go).
+
+### Mise en service des notifications push (Vercel → Settings → Environment Variables)
+| Variable | Valeur |
+|---|---|
+| `FIREBASE_SERVICE_ACCOUNT` | JSON du compte de service (Firebase → Paramètres du projet → Comptes de service → Générer une clé). **Secret.** |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | `npx web-push generate-vapid-keys` (la clé privée est **secrète**) |
+| `VAPID_SUBJECT` | `mailto:` d'un contact du salon ou de l'agence |
+| `EXPO_PUBLIC_VAPID_PUBLIC_KEY` | la même clé publique (lue par l'app au build) |
+| `EXPO_PUBLIC_API_URL` | uniquement pour l'app iOS/Android : `https://gohair-premium.vercel.app` |
+
+Puis redéployer et déployer les règles (`npx firebase-tools deploy --only firestore:rules`).
+Tests : `npm run test:rules` couvre aussi `api/notify.ts` (contrôle d'accès, ciblage, chiffrement Web Push, ménage des abonnements expirés).
+
 ## À prévoir
 Paiement réel (Stripe), notifications/rappels, upload d'images des prestations, photos réelles des salons (les visuels actuels viennent du template d'origine), statistiques avancées.

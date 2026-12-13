@@ -1,6 +1,7 @@
 import { Nunito_400Regular, Nunito_600SemiBold, Nunito_700Bold } from '@expo-google-fonts/nunito';
 import { useFonts } from 'expo-font';
-import { Stack, useSegments } from 'expo-router';
+import * as Notifications from 'expo-notifications';
+import { Stack, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
@@ -37,6 +38,18 @@ function Shell({ fontsReady }: { fontsReady: boolean }) {
   const { ready, uid, role } = useSession();
   const segments = useSegments();
   const isAdmin = (segments[0] as string) === 'admin';
+  const router = useRouter();
+
+  // App iOS / Android : toucher une notification du salon ouvre la page indiquée (promo → accueil, créneau → salon).
+  // Sur le web, c'est le service worker qui s'en charge.
+  useEffect(() => {
+    if (Platform.OS === 'web' || !uid) return;
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const url = response.notification.request.content.data?.url;
+      if (typeof url === 'string' && url.startsWith('/')) router.push(url as never);
+    });
+    return () => sub.remove();
+  }, [uid, router]);
 
   useEffect(() => {
     if (ready && fontsReady) SplashScreen.hideAsync().catch(() => {});

@@ -7,10 +7,10 @@ import { SalonFilter, useSalonFilter } from '@/components/SalonFilter';
 import { Button } from '@/components/ui/Button';
 import { Empty } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
-import { SALON_ID, salons } from '@/lib/data';
+import { SALON_ID, SLOTS, coveredTimes, fitsBeforeClosing, fmtTime, salons } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
 import { useStore } from '@/lib/store';
-import { sendAvailabilityNotification } from '@/lib/notifications';
+import { sendPush } from '@/lib/push';
 import { useToast } from '@/components/ui/Feedback';
 import { colors } from '@/lib/theme';
 
@@ -18,7 +18,7 @@ const RANGE = Array.from({ length: 14 }, (_, i) => i - 3);
 
 /** Planning : bandeau de jours, rendez-vous triés par heure, mise à jour en direct. */
 export default function Planning() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const toast = useToast();
   const all = useStore((s) => s.bookings);
   const staff = useStore((s) => s.staff);
@@ -29,17 +29,31 @@ export default function Planning() {
   const list = useMemo(() => all.filter((b) => matches(b.salonId) && b.date === day && b.status !== 'canceled').sort((a, b) => a.time.localeCompare(b.time)), [all, day, salonId]);
   const countOn = (key: string) => all.filter((b) => matches(b.salonId) && b.date === key && b.status !== 'canceled').length;
 
+  /**
+   * Prochain créneau réellement libre ce jour-là dans le salon affiché : après l'heure actuelle,
+   * avec au moins un·e coiffeur·se actif·ve sans rendez-vous (durées comprises).
+   */
+  const nextFree = () => {
+    const sid = salonId ?? SALON_ID;
+    const active = staff.filter((s) => s.active).length;
+    const now = dayjs().format('HH:mm');
+    const busy = (time: string) =>
+      all.filter((b) => b.salonId === sid && b.date === day && b.status !== 'canceled' && coveredTimes(b.time, b.duration).includes(time)).length;
+    return SLOTS.find((s) => (day !== dayjs().format('YYYY-MM-DD') || s > now) && fitsBeforeClosing(s) && busy(s) < Math.max(1, active)) ?? null;
+  };
+
   const notifyAvailability = async () => {
     const salon = salons.find((s) => s.id === (salonId ?? SALON_ID));
-    const stylist = staff[0]?.name || 'Équipe';
-    const time = list.length > 0 ? list[0].time : '09:00';
-    
-    try {
-      await sendAvailabilityNotification(salon?.name || 'Studio Lumière', stylist, time);
-      toast('Notification de disponibilité envoyée', 'success');
-    } catch {
-      toast('Erreur lors de l\'envoi', 'error');
-    }
+    const time = nextFree();
+    if (!time) return toast(t('admin.notifyNone'), 'error');
+    const when = fmtTime(time, lang);
+    const res = await sendPush(
+      'availability',
+      t('push.freeTitle'),
+      t('push.freeBody', { salon: salon?.name ?? '', date: dayjs(day).format('dddd D MMMM'), time: when }),
+      `/salon/${salon?.id ?? SALON_ID}`,
+    ).catch(() => null);
+    toast(res ? t('admin.notifySent', { time: when, n: res.sent }) : t('admin.notifyError'), res ? 'success' : 'error');
   };
 
   return (
@@ -65,7 +79,7 @@ export default function Planning() {
         })}
       </ScrollView>
       <View style={{ paddingHorizontal: 20, marginTop: 20 }}>
-        <Button title="Notifier disponibilité" variant="secondary" icon="bell" onPress={notifyAvailability} style={{ marginBottom: 16 }} />
+        <Button title={t('admin.notifyFree')} variant="secondary" icon="bell" onPress={notifyAvailability} style={{ marginBottom: 16 }} />
         {list.length === 0 ? <Empty icon="calendar" title={t('admin.planningNone')} text={t('admin.planningNoneText')} /> : list.map((b) => <AdminBooking key={b.id} b={b} />)}
       </View>
     </ScrollView>

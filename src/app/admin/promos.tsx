@@ -8,13 +8,13 @@ import { useToast } from '@/components/ui/Feedback';
 import { Card, Header, Input, Toggle } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
 import { useI18n } from '@/lib/i18n';
-import { requestNotificationPermission, sendPromoNotification } from '@/lib/notifications';
+import { sendPush } from '@/lib/push';
 import { store, useStore } from '@/lib/store';
 import { colors } from '@/lib/theme';
 
 /**
  * Promotions : l'annonce est enregistrée dans Firestore, donc tous les clients connectés
- * la voient dans l'app. Une notification locale s'affiche en plus sur le téléphone du gérant.
+ * la voient dans l'app. Elle est aussi envoyée en notification push aux clients qui l'acceptent.
  */
 export default function AdminPromos() {
   const { t } = useI18n();
@@ -34,11 +34,9 @@ export default function AdminPromos() {
     setBusy(true);
     try {
       await store.publishPromo(title.trim(), body.trim());
-      // confort : prévenir aussi l'appareil du gérant, un échec ne remet pas en cause la publication
-      requestNotificationPermission()
-        .then((ok) => (ok ? sendPromoNotification(title.trim(), body.trim()) : undefined))
-        .catch(() => {});
-      toast(t('promos.published'), 'success');
+      // la notification est un plus : un échec d'envoi ne remet pas en cause la publication
+      const res = await sendPush('promos', title.trim(), body.trim(), '/home').catch(() => null);
+      toast(res ? t('promos.publishedPush', { n: res.sent }) : t('promos.publishedNoPush'), 'success');
       setTitle('');
       setBody('');
     } catch {

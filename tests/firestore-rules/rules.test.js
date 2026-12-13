@@ -277,3 +277,29 @@ describe('Déplacement', () => {
     await assertFails(updateDoc(doc(as('alice'), 'bookings/b1'), { status: 'confirmed' }));
   });
 });
+
+describe('Appareils inscrits aux notifications', () => {
+  const device = (uid, patch = {}) => ({ userId: uid, type: 'web', subscription: { endpoint: 'https://push.example/abc', keys: { p256dh: 'k', auth: 'a' } }, prefs: { promos: true, availability: false }, lang: 'fr', ...patch });
+
+  it('un client inscrit son appareil et change ses préférences', async () => {
+    const db = as('alice');
+    await assertSucceeds(setDoc(doc(db, 'pushTokens/web_1'), device('alice')));
+    await assertSucceeds(updateDoc(doc(db, 'pushTokens/web_1'), { prefs: { promos: false, availability: true } }));
+    await assertSucceeds(deleteDoc(doc(db, 'pushTokens/web_1')));
+  });
+
+  it("personne ne lit, ne modifie ni ne supprime l'appareil d'un autre", async () => {
+    await assertSucceeds(setDoc(doc(as('alice'), 'pushTokens/web_1'), device('alice')));
+    const db = as('bob');
+    await assertFails(getDoc(doc(db, 'pushTokens/web_1')));
+    await assertFails(setDoc(doc(db, 'pushTokens/web_1'), device('bob')));
+    await assertFails(deleteDoc(doc(db, 'pushTokens/web_1')));
+    await assertFails(getDocs(collection(as('boss'), 'pushTokens')));
+  });
+
+  it("refuse d'inscrire un appareil au nom d'un autre ou mal formé", async () => {
+    await assertFails(setDoc(doc(as('bob'), 'pushTokens/web_2'), device('alice')));
+    await assertFails(setDoc(doc(as('alice'), 'pushTokens/web_3'), device('alice', { type: 'sms' })));
+    await assertFails(setDoc(doc(as('alice'), 'pushTokens/web_4'), device('alice', { prefs: { promos: 'yes', availability: false } })));
+  });
+});

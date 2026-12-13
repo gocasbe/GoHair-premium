@@ -61,3 +61,34 @@ self.addEventListener('fetch', (event) => {
     );
   }
 });
+
+// Notifications push du salon (promos, créneaux libérés) — envoyées par api/notify.ts.
+self.addEventListener('push', (event) => {
+  let msg = {};
+  try {
+    msg = event.data ? event.data.json() : {};
+  } catch {
+    msg = { body: event.data ? event.data.text() : '' };
+  }
+  event.waitUntil(
+    self.registration.showNotification(msg.title || 'GoHair', {
+      body: msg.body || '',
+      icon: `${BASE}/icons/icon-192.png`,
+      badge: `${BASE}/icons/icon-192.png`,
+      data: { url: `${BASE}${msg.url || '/'}` },
+    }),
+  );
+});
+
+// Toucher la notification : ramène l'app au premier plan (ou l'ouvre) sur la bonne page.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || `${BASE}/`;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
+      const win = wins.find((w) => w.url.startsWith(self.location.origin));
+      if (win) return win.focus().then((w) => (w && 'navigate' in w ? w.navigate(url) : w));
+      return self.clients.openWindow(url);
+    }),
+  );
+});
