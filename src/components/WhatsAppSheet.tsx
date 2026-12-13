@@ -37,15 +37,17 @@ function suggested(b: Booking): Template {
  * Choix d'un message WhatsApp prérempli pour un client.
  * Le message reste modifiable dans WhatsApp avant l'envoi.
  */
-export function WhatsAppSheet({ booking: b, customer, salon, phone, onClose }: { booking: Booking; customer: string; salon: string; phone: string; onClose: () => void }) {
+export function WhatsAppSheet({ booking: b, customer, salon, maps, phone, onClose }: { booking: Booking; customer: string; salon: string; maps: string | null; phone: string; onClose: () => void }) {
   const { t, lang } = useI18n();
   const toast = useToast();
   const first = suggested(b);
   const order = [first, ...TEMPLATES.filter((k) => k !== first)];
   const vars = { name: customer.split(' ')[0], salon, date: dayjs(b.date).format('dddd D MMMM'), time: fmtTime(b.time, lang) };
+  /** Texte final ; le rappel se termine par l'itinéraire (Google Maps) quand l'adresse du salon est connue. */
+  const message = (k: Template) => t(`admin.wa.${k}.text`, vars) + (k === 'reminder' && maps ? `\n\n${t('admin.wa.route', { url: maps })}` : '');
 
   const send = (k: Template) => {
-    const url = whatsappUrl(phone, t(`admin.wa.${k}.text`, vars));
+    const url = whatsappUrl(phone, message(k));
     if (!url) return toast(t('admin.waError'), 'error');
     onClose();
     Linking.openURL(url).catch(() => toast(t('admin.waError'), 'error'));
@@ -67,6 +69,14 @@ export function WhatsAppSheet({ booking: b, customer, salon, phone, onClose }: {
               <Text variant="small" color={colors.muted} numberOfLines={2}>
                 {t(`admin.wa.${k}.text`, vars)}
               </Text>
+              {k === 'reminder' && maps ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                  <Feather name="map-pin" size={12} color={colors.accent} />
+                  <Text variant="small" weight="semibold" color={colors.accent} style={{ fontSize: 12 }}>
+                    {t('admin.wa.withMaps')}
+                  </Text>
+                </View>
+              ) : null}
             </View>
             <FontAwesome name="whatsapp" size={20} color="#1FA855" />
           </Pressable>

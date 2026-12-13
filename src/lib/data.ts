@@ -45,6 +45,9 @@ export const slotId = (b: { salonId: string; date: string; time: string; staffId
 /** Nombre maximum de prestations par réservation (limite aussi imposée par les règles Firestore). */
 export const MAX_SERVICES = 5;
 
+/** Lien Google Maps (recherche par nom + adresse : ouvre la fiche du salon s'il y en a une). */
+export const mapsUrl = (s: Pick<Salon, 'name' | 'address'>) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${s.name}, ${s.address}`)}`;
+
 export const SALON_ID = 'studio-lumiere'; // salon géré par l'espace admin
 
 export const salons: Salon[] = [

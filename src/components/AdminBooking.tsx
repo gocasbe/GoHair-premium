@@ -8,7 +8,7 @@ import { useToast } from '@/components/ui/Feedback';
 import { Avatar, Badge, Card } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
 import { STATUS_TONE } from '@/components/BookingCard';
-import { Booking, L, fmtTime, salons } from '@/lib/data';
+import { Booking, L, fmtTime, mapsUrl, salons } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
 import { store, useStore } from '@/lib/store';
 import { WhatsAppSheet } from '@/components/WhatsAppSheet';
@@ -23,7 +23,8 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
   const staff = useStore((s) => s.staff);
   const names = b.serviceIds.map((id) => services.find((s) => s.id === id)).filter(Boolean).map((s) => L(s!.name, lang)).join(' · ');
   const who = staff.find((s) => s.id === b.staffId)?.name.split(' ')[0] ?? t('admin.anyone');
-  const salonName = salons.find((s) => s.id === b.salonId)?.name ?? b.salonId;
+  const salon = salons.find((s) => s.id === b.salonId);
+  const salonName = salon?.name ?? b.salonId;
   const customer = b.customer.split(' ').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
 
   // bouton visible seulement si le numéro est exploitable par WhatsApp ; le choix du message se fait dans la feuille
@@ -84,7 +85,7 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
           <Badge label={t(`status.${b.status}`)} tone={STATUS_TONE[b.status]} />
         </View>
       </View>
-      {waOpen && b.phone ? <WhatsAppSheet booking={b} customer={customer} salon={salonName} phone={b.phone} onClose={() => setWaOpen(false)} /> : null}
+      {waOpen && b.phone ? <WhatsAppSheet booking={b} customer={customer} salon={salonName} maps={salon ? mapsUrl(salon) : null} phone={b.phone} onClose={() => setWaOpen(false)} /> : null}
       {b.status === 'pending' ? (
         <View style={styles.actions}>
           <Button title={t('admin.refuse')} variant="danger" style={{ flex: 1, height: 42 }} onPress={() => set('canceled', t('admin.refused'))} />
