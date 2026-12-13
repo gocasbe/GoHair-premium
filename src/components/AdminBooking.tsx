@@ -1,7 +1,8 @@
+import { FontAwesome } from '@expo/vector-icons';
 import { Link } from 'expo-router';
 import dayjs from 'dayjs';
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Feedback';
 import { Avatar, Badge, Card } from '@/components/ui/Primitives';
@@ -10,6 +11,7 @@ import { STATUS_TONE } from '@/components/BookingCard';
 import { Booking, L, fmtTime, salons } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
 import { store, useStore } from '@/lib/store';
+import { whatsappUrl } from '@/lib/phone';
 import { colors } from '@/lib/theme';
 
 /** Ligne de réservation du back-office, avec actions de traitement selon le statut. */
@@ -22,6 +24,11 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
   const who = staff.find((s) => s.id === b.staffId)?.name.split(' ')[0] ?? t('admin.anyone');
   const salonName = salons.find((s) => s.id === b.salonId)?.name ?? b.salonId;
   const customer = b.customer.split(' ').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
+
+  // message prérempli : le gérant n'a plus qu'à compléter et envoyer
+  const whatsapp = b.phone
+    ? whatsappUrl(b.phone, t('admin.waMessage', { name: customer.split(' ')[0], salon: salonName, date: dayjs(b.date).format('dddd D MMMM'), time: fmtTime(b.time, lang) }))
+    : null;
 
   const set = (status: Booking['status'], msg: string) => {
     store
@@ -49,11 +56,27 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
             {salonName}
           </Text>
           {b.phone ? (
-            <Link href={`tel:${b.phone.replace(/\s/g, '')}`} asChild>
-              <Text variant="small" color={colors.ink} numberOfLines={1} style={{ textDecorationLine: 'underline' }}>
-                {b.phone}
-              </Text>
-            </Link>
+            <View style={styles.contact}>
+              <Link href={`tel:${b.phone.replace(/\s/g, '')}`} asChild>
+                <Text variant="small" color={colors.ink} numberOfLines={1} style={{ textDecorationLine: 'underline', flexShrink: 1 }}>
+                  {b.phone}
+                </Text>
+              </Link>
+              {whatsapp ? (
+                <Pressable
+                  onPress={() => Linking.openURL(whatsapp).catch(() => toast(t('admin.waError'), 'error'))}
+                  accessibilityRole="link"
+                  accessibilityLabel={t('admin.waLabel', { name: customer })}
+                  hitSlop={10}
+                  style={({ pressed }) => [styles.wa, pressed && { opacity: 0.7 }]}
+                >
+                  <FontAwesome name="whatsapp" size={14} color="#fff" />
+                  <Text variant="small" weight="bold" color="#fff" style={{ fontSize: 12 }}>
+                    WhatsApp
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           ) : null}
         </View>
         <View style={{ alignItems: 'flex-end', gap: 8 }}>
@@ -77,5 +100,8 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  contact: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 },
+  // vert officiel WhatsApp : reconnaissable immédiatement
+  wa: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#1FA855', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: colors.line },
 });
