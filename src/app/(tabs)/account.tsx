@@ -22,7 +22,7 @@ export default function Account() {
   const router = useRouter();
   const toast = useToast();
   const insets = useSafeAreaInsets();
-  const { email, role, signOut } = useSession();
+  const { email, isStaff, signOut } = useSession();
   const bookings = useStore((s) => s.bookings);
   const favorites = useStore((s) => s.favorites);
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPreferences>({ promos: true, availability: true, reminders: true });
@@ -120,7 +120,7 @@ export default function Account() {
         <Row icon="tag" label={t('account.promoNotifications')} right={<Toggle value={notificationPrefs.promos} onChange={(v) => updateNotificationPref('promos', v)} label={t('account.promoNotifications')} />} />
         <Row icon="clock" label={t('account.availabilityNotifications')} right={<Toggle value={notificationPrefs.availability} onChange={(v) => updateNotificationPref('availability', v)} label={t('account.availabilityNotifications')} />} />
         {Platform.OS !== 'web' ? <Row icon="alert-circle" label={t('account.reminderNotifications')} right={<Toggle value={notificationPrefs.reminders} onChange={(v) => updateNotificationPref('reminders', v)} label={t('account.reminderNotifications')} />} /> : null}
-        {role === 'admin' ? <Row icon="briefcase" label={t('admin.space')} onPress={() => router.push('/admin')} chevron last /> : <Row icon="help-circle" label={t('account.help')} chevron last />}
+        {isStaff ? <Row icon="briefcase" label={t('admin.space')} onPress={() => router.push('/admin')} chevron last /> : <Row icon="help-circle" label={t('account.help')} chevron last />}
       </Card>
 
       <Button title={t('account.logout')} variant="secondary" icon="log-out" onPress={logout} style={{ marginTop: 28 }} />

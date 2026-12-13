@@ -3,25 +3,29 @@ import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LanguageSwitch } from '@/components/LanguageSwitch';
+import { SalonFilter, useSalonFilter } from '@/components/SalonFilter';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Feedback';
 import { Card, Header, Input, Toggle } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
 import { useI18n } from '@/lib/i18n';
 import { sendPush } from '@/lib/push';
-import { store, useStore } from '@/lib/store';
+import { salonName, store, useStore } from '@/lib/store';
 import { colors } from '@/lib/theme';
 
 /**
- * Promotions : l'annonce est enregistrée dans Firestore, donc tous les clients connectés
- * la voient dans l'app. Elle est aussi envoyée en notification push aux clients qui l'acceptent.
+ * Promotions d'un salon : l'annonce est enregistrée dans Firestore (visible dans l'app des clients)
+ * et envoyée en notification push aux clients du salon qui l'acceptent.
+ * Super-admin sans salon choisi : annonce GoHair pour tous les clients.
  */
 export default function AdminPromos() {
   const { t } = useI18n();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const toast = useToast();
-  const promos = useStore((s) => s.promos);
+  const { salonId, superadmin } = useSalonFilter();
+  // gérant : ses promos uniquement ; super-admin : celles du salon choisi, ou toutes
+  const promos = useStore((s) => s.promos).filter((p) => (superadmin && !salonId) || p.salonId === salonId);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,9 +37,9 @@ export default function AdminPromos() {
     }
     setBusy(true);
     try {
-      await store.publishPromo(title.trim(), body.trim());
+      await store.publishPromo(salonId, title.trim(), body.trim());
       // la notification est un plus : un échec d'envoi ne remet pas en cause la publication
-      const res = await sendPush('promos', title.trim(), body.trim(), '/home').catch(() => null);
+      const res = await sendPush('promos', title.trim(), body.trim(), salonId ? `/salon/${salonId}` : '/home', salonId ?? undefined).catch(() => null);
       toast(res ? t('promos.publishedPush', { n: res.sent }) : t('promos.publishedNoPush'), 'success');
       setTitle('');
       setBody('');
@@ -53,9 +57,12 @@ export default function AdminPromos() {
         <Text variant="display" style={{ marginTop: 12 }}>
           {t('promos.title')}
         </Text>
-        <Text color={colors.muted} style={{ marginTop: 8, marginBottom: 20 }}>
-          {t('promos.sub')}
+        <Text color={colors.muted} style={{ marginTop: 8, marginBottom: 12 }}>
+          {salonId ? t('promos.subSalon', { salon: salonName(salonId) }) : t('promos.sub')}
         </Text>
+        <View style={{ marginHorizontal: -20, marginBottom: 12 }}>
+          <SalonFilter />
+        </View>
 
         <Input label={t('promos.fieldTitle')} icon="tag" value={title} onChangeText={setTitle} placeholder={t('promos.titlePlaceholder')} />
         <Input label={t('promos.fieldBody')} icon="file-text" value={body} onChangeText={setBody} multiline numberOfLines={4} placeholder={t('promos.bodyPlaceholder')} style={{ minHeight: 100 }} />
@@ -78,6 +85,7 @@ export default function AdminPromos() {
               </Text>
               <Text variant="caption" color={colors.faint} style={{ marginTop: 6 }}>
                 {new Date(p.createdAt).toLocaleDateString()} · {p.active ? t('promos.online') : t('promos.offline')}
+                {superadmin && !salonId ? ` · ${p.salonId ? salonName(p.salonId) : 'GoHair'}` : ''}
               </Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 12 }}>
                 <Toggle

@@ -1,7 +1,8 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { Platform } from 'react-native';
+import { connectAuthEmulator } from 'firebase/auth';
 import { createAuth } from './firebaseAuth';
-import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, type Firestore } from 'firebase/firestore';
+import { connectFirestoreEmulator, getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, type Firestore } from 'firebase/firestore';
 
 const firebaseConfig = {
   apiKey: "AIzaSyDbHRPM74YvzYeSRSxdUGpkvZXlrLoiyRQ",
@@ -30,3 +31,13 @@ function createDb(): Firestore {
   }
 }
 export const db = createDb();
+
+/**
+ * Développement / démo : EXPO_PUBLIC_FIREBASE_EMULATOR=127.0.0.1 branche l'app sur les émulateurs
+ * locaux (Auth 9099, Firestore 8080) au lieu de la base de production. Jamais défini en production.
+ */
+const EMULATOR = process.env.EXPO_PUBLIC_FIREBASE_EMULATOR;
+if (EMULATOR) {
+  connectAuthEmulator(auth, `http://${EMULATOR}:9099`, { disableWarnings: true });
+  connectFirestoreEmulator(db, EMULATOR, 8080);
+}

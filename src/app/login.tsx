@@ -40,7 +40,7 @@ export default function Login() {
         toast(t('auth.verifyEmailSent'), 'info');
       }
       
-      router.replace(user.role === 'admin' ? '/admin' : '/home');
+      router.replace(user.role !== 'client' ? '/admin' : '/home');
     } catch (error) {
       toast(t(authErrorKey(error, 'auth.loginError')), 'error');
     } finally {
@@ -53,7 +53,7 @@ export default function Login() {
     try {
       const user = await signInWithGoogle();
       await signIn(user);
-      router.replace(user.role === 'admin' ? '/admin' : '/home');
+      router.replace(user.role !== 'client' ? '/admin' : '/home');
     } catch (error) {
       toast(t(authErrorKey(error, 'auth.googleError')), 'error');
     } finally {

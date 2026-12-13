@@ -3,9 +3,9 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Badge, Card } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
-import { Booking, BookingStatus, L, endTime, fmtTime, salons } from '@/lib/data';
+import { Booking, BookingStatus, L, endTime, fmtTime } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
-import { useStore } from '@/lib/store';
+import { useSalon, useSalonCatalog } from '@/lib/store';
 import { colors } from '@/lib/theme';
 
 export const STATUS_TONE: Record<BookingStatus, 'warning' | 'success' | 'neutral' | 'danger'> = { pending: 'warning', confirmed: 'success', done: 'neutral', canceled: 'danger' };
@@ -13,9 +13,9 @@ export const STATUS_TONE: Record<BookingStatus, 'warning' | 'success' | 'neutral
 /** Carte de réservation côté client : date en vignette, salon, prestations, prix. */
 export function BookingCard({ booking, footer }: { booking: Booking; footer?: React.ReactNode }) {
   const { t, lang, money } = useI18n();
-  const services = useStore((s) => s.services);
+  const { services } = useSalonCatalog(booking.salonId);
   const d = dayjs(booking.date);
-  const salon = salons.find((s) => s.id === booking.salonId);
+  const salon = useSalon(booking.salonId);
   const names = booking.serviceIds.map((id) => services.find((s) => s.id === id)).filter(Boolean).map((s) => L(s!.name, lang)).join(' · ');
   return (
     <Card style={{ marginBottom: 14 }}>

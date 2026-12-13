@@ -11,11 +11,11 @@ import { SalonCard } from '@/components/SalonCard';
 import { Button } from '@/components/ui/Button';
 import { Avatar, Chip, Empty, Input, SectionTitle } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
-import { Category, L, SALON_ID, salons } from '@/lib/data';
+import { Category, L } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
 import { img } from '@/lib/images';
 import { useSession } from '@/lib/session';
-import { useStore } from '@/lib/store';
+import { useSalonCatalog, useSalons } from '@/lib/store';
 import { colors, radius, shadow } from '@/lib/theme';
 
 const CATS: ('all' | Category)[] = ['all', 'women', 'men', 'kids', 'care'];
@@ -26,7 +26,7 @@ export default function Home() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { email } = useSession();
-  const services = useStore((s) => s.services);
+  const salons = useSalons();
   const [q, setQ] = useState('');
   const [cat, setCat] = useState<'all' | Category>('all');
 
@@ -38,10 +38,16 @@ export default function Home() {
   const query = q.trim().toLowerCase();
   const list = useMemo(
     () =>
-      salons.filter((s) => (cat === 'all' || s.tags.includes(cat)) && (!query || s.name.toLowerCase().includes(query) || s.area.toLowerCase().includes(query) || services.some((v) => v.active && s.tags.includes(v.category) && L(v.name, lang).toLowerCase().includes(query)))),
-    [cat, query, services, lang],
+      salons.filter(
+        (s) =>
+          (cat === 'all' || s.tags.includes(cat)) &&
+          (!query || s.name.toLowerCase().includes(query) || s.area.toLowerCase().includes(query) || s.tags.some((c) => t(`cat.${c}`).toLowerCase().includes(query))),
+      ),
+    [salons, cat, query, t],
   );
-  const popular = services.filter((s) => s.active).slice(0, 4);
+  // « Services populaires » : ceux du premier salon mis en avant (le catalogue est propre à chaque salon)
+  const featured = list[0] ?? salons[0];
+  const popular = useSalonCatalog(featured?.id).services.filter((s) => s.active).slice(0, 4);
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: 32 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
@@ -72,7 +78,7 @@ export default function Home() {
           <Text variant="small" color="rgba(255,255,255,0.85)" style={{ marginTop: 6 }}>
             {t('home.heroSub')}
           </Text>
-          <Button title={t('home.heroCta')} variant="secondary" iconRight="arrow-right" onPress={() => router.push(`/salon/${SALON_ID}`)} style={{ marginTop: 16, alignSelf: 'flex-start', height: 44 }} />
+          <Button title={t('home.heroCta')} variant="secondary" iconRight="arrow-right" onPress={() => featured && router.push(`/salon/${featured.id}`)} style={{ marginTop: 16, alignSelf: 'flex-start', height: 44 }} />
         </View>
       </View>
 
@@ -94,9 +100,9 @@ export default function Home() {
               ))}
             </ScrollView>
 
-            <SectionTitle title={t('home.popular')} />
+            {popular.length > 0 ? <SectionTitle title={`${t('home.popular')} · ${featured.name}`} /> : null}
             {popular.map((s) => (
-              <Pressable key={s.id} onPress={() => router.push(`/salon/${SALON_ID}?service=${s.id}`)} style={[styles.row, shadow.soft]} accessibilityRole="button">
+              <Pressable key={s.id} onPress={() => router.push(`/salon/${featured.id}?service=${s.id}`)} style={[styles.row, shadow.soft]} accessibilityRole="button">
                 <Image source={s.image} style={styles.thumb} contentFit="cover" />
                 <View style={{ flex: 1 }}>
                   <Text variant="heading" numberOfLines={1}>

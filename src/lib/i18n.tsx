@@ -12,12 +12,25 @@ const DEFAULT_LANG: Lang = 'fr';
 
 type I18nValue = {
   lang: Lang;
-  setLang: (l: Lang) => void;
+  /** Change la langue ; résolu une fois la langue enregistrée sur l'appareil. */
+  setLang: (l: Lang) => Promise<void>;
   /** t('clé', { nom: 'valeur' }) remplace {nom} dans la traduction */
   t: (key: string, vars?: Record<string, string | number>) => string;
   /** prix : « 40 € » en français, « €40 » en anglais */
   money: (n: number) => string;
 };
+
+/** Traduction hors composant React (notifications programmées, messages push multilingues). */
+export function translate(dict: Dict, lang: Lang, key: string, vars?: Record<string, string | number>) {
+  let out = dict[lang][key] ?? dict.en[key] ?? key;
+  if (vars) for (const [k, v] of Object.entries(vars)) out = out.split(`{${k}}`).join(String(v));
+  return out;
+}
+/** Langue choisie dans l'app (enregistrée sur l'appareil). */
+export async function storedLang(): Promise<Lang> {
+  const v = await AsyncStorage.getItem(KEY).catch(() => null);
+  return v === 'en' ? 'en' : DEFAULT_LANG;
+}
 
 const I18nContext = createContext<I18nValue | null>(null);
 
@@ -33,17 +46,13 @@ export function I18nProvider({ dict, children }: { dict: Dict; children: React.R
   // dayjs est global : on aligne sa locale avant chaque rendu
   dayjs.locale(lang);
 
-  const setLang = useCallback((l: Lang) => {
+  const setLang = useCallback(async (l: Lang) => {
     setLangState(l);
-    AsyncStorage.setItem(KEY, l).catch(() => {});
+    await AsyncStorage.setItem(KEY, l).catch(() => {});
   }, []);
 
   const t = useCallback(
-    (key: string, vars?: Record<string, string | number>) => {
-      let out = dict[lang][key] ?? dict.en[key] ?? key;
-      if (vars) for (const [k, v] of Object.entries(vars)) out = out.split(`{${k}}`).join(String(v));
-      return out;
-    },
+    (key: string, vars?: Record<string, string | number>) => translate(dict, lang, key, vars),
     [dict, lang],
   );
 

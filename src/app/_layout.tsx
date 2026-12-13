@@ -35,7 +35,7 @@ export default function RootLayout() {
 }
 
 function Shell({ fontsReady }: { fontsReady: boolean }) {
-  const { ready, uid, role } = useSession();
+  const { ready, uid, isStaff } = useSession();
   const segments = useSegments();
   const isAdmin = (segments[0] as string) === 'admin';
   const router = useRouter();
@@ -73,8 +73,8 @@ function Shell({ fontsReady }: { fontsReady: boolean }) {
             <Stack.Screen name="salon/[id]" />
             <Stack.Screen name="booking" />
           </Stack.Protected>
-          {/* espace gérant : rôle admin uniquement */}
-          <Stack.Protected guard={role === 'admin'} redirectTo="/">
+          {/* espace gérant : gérant d'un salon ou super-admin */}
+          <Stack.Protected guard={isStaff} redirectTo="/">
             <Stack.Screen name="admin" />
           </Stack.Protected>
         </Stack>

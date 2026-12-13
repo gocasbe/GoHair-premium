@@ -4,14 +4,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SalonCard } from '@/components/SalonCard';
 import { Empty } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
-import { salons } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
-import { useStore } from '@/lib/store';
+import { useSalons, useStore } from '@/lib/store';
 
 export default function Favorites() {
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
   const favs = useStore((s) => s.favorites);
+  const salons = useSalons();
   const list = salons.filter((s) => favs.includes(s.id));
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingTop: insets.top + 16, paddingBottom: 32, gap: 16 }}>

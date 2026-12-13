@@ -1,9 +1,12 @@
 /**
  * POST /api/notify — envoie une notification push aux clients (fonction Vercel, Node.js).
  *
- * Appelée par l'espace gérant (promo publiée, créneau libéré). Réservée au rôle « admin » :
- * le jeton Firebase de l'appelant est vérifié, puis son rôle dans users/{uid}.
+ * Appelée par l'espace gérant (promo publiée, créneau libéré). Le jeton Firebase de l'appelant est vérifié,
+ * puis son rôle dans users/{uid} :
+ * - gérant (admin) : uniquement les clients ayant déjà réservé dans SON salon (users/{uid}.salonId) ;
+ * - super-admin : les clients d'un salon donné (salonId), ou tous les clients.
  * Destinataires : documents pushTokens dont la préférence correspondante est activée.
+ * Texte : `variants.fr` / `variants.en` selon la langue de l'app de chaque appareil, sinon title / body.
  * - App iOS / Android : service Expo Push (https://exp.host).
  * - Web app (PWA) : Web Push standard, clés VAPID.
  * Les abonnements expirés sont supprimés au passage.
@@ -19,6 +22,8 @@ import { getFirestore, type QueryDocumentSnapshot } from 'firebase-admin/firesto
 
 type Kind = 'promos' | 'availability';
 type Payload = { title: string; body: string; url?: string };
+type Text = { title: string; body: string };
+const LEGACY_SALON_ID = 'studio-lumiere';
 type WebSubscription = { endpoint: string; keys: { p256dh: string; auth: string } };
 
 const json = (status: number, data: unknown) => Response.json(data, { status });
@@ -34,7 +39,7 @@ function admin() {
 }
 
 /** Expo Push : lots de 100 messages ; renvoie les documents à supprimer (appareil désinscrit). */
-async function sendExpo(docs: QueryDocumentSnapshot[], msg: Payload) {
+async function sendExpo(docs: QueryDocumentSnapshot[], msgFor: (d: QueryDocumentSnapshot) => Payload) {
   const dead: QueryDocumentSnapshot[] = [];
   let sent = 0;
   for (let i = 0; i < docs.length; i += 100) {
@@ -42,7 +47,12 @@ async function sendExpo(docs: QueryDocumentSnapshot[], msg: Payload) {
     const res = await fetch('https://exp.host/--/api/v2/push/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(batch.map((d) => ({ to: d.get('token'), title: msg.title, body: msg.body, sound: 'default', data: { url: msg.url } }))),
+      body: JSON.stringify(
+        batch.map((d) => {
+          const msg = msgFor(d);
+          return { to: d.get('token'), title: msg.title, body: msg.body, sound: 'default', data: { url: msg.url } };
+        }),
+      ),
     });
     if (!res.ok) continue;
     const { data } = (await res.json()) as { data: { status: string; details?: { error?: string } }[] };
@@ -55,14 +65,14 @@ async function sendExpo(docs: QueryDocumentSnapshot[], msg: Payload) {
 }
 
 /** Web Push : un envoi par abonnement ; 404 / 410 = abonnement expiré. */
-async function sendWeb(docs: QueryDocumentSnapshot[], msg: Payload) {
+async function sendWeb(docs: QueryDocumentSnapshot[], msgFor: (d: QueryDocumentSnapshot) => Payload) {
   const publicKey = process.env.VAPID_PUBLIC_KEY;
   const privateKey = process.env.VAPID_PRIVATE_KEY;
   if (!publicKey || !privateKey || !docs.length) return { sent: 0, dead: [] as QueryDocumentSnapshot[] };
   const { sendNotification } = await import('web-push');
   const vapidDetails = { subject: process.env.VAPID_SUBJECT ?? 'mailto:contact@gocas.be', publicKey, privateKey };
   const results = await Promise.allSettled(
-    docs.map((d) => sendNotification(d.get('subscription') as WebSubscription, JSON.stringify(msg), { vapidDetails, TTL: 24 * 3600 })),
+    docs.map((d) => sendNotification(d.get('subscription') as WebSubscription, JSON.stringify(msgFor(d)), { vapidDetails, TTL: 24 * 3600 })),
   );
   const dead = docs.filter((_, i) => {
     const r = results[i];
@@ -75,7 +85,7 @@ async function sendWeb(docs: QueryDocumentSnapshot[], msg: Payload) {
 export async function POST(request: Request) {
   const { auth, db } = admin();
 
-  // 1. Appelant : connecté et gérant
+  // 1. Appelant : connecté et gérant (ou super-admin)
   const idToken = request.headers.get('authorization')?.match(/^Bearer (.+)$/)?.[1];
   if (!idToken) return json(401, { error: 'unauthenticated' });
   let uid: string;
@@ -84,11 +94,19 @@ export async function POST(request: Request) {
   } catch {
     return json(401, { error: 'invalid-token' });
   }
-  const role = (await db.doc(`users/${uid}`).get()).get('role');
-  if (role !== 'admin') return json(403, { error: 'forbidden' });
+  const caller = await db.doc(`users/${uid}`).get();
+  const role = caller.get('role');
+  if (role !== 'admin' && role !== 'superadmin') return json(403, { error: 'forbidden' });
 
   // 2. Message
-  const input = (await request.json().catch(() => null)) as { kind?: string; title?: string; body?: string; url?: string } | null;
+  const input = (await request.json().catch(() => null)) as {
+    kind?: string;
+    title?: string;
+    body?: string;
+    url?: string;
+    salonId?: string;
+    variants?: Record<string, Partial<Text>>;
+  } | null;
   const kind = input?.kind as Kind;
   const title = input?.title?.trim() ?? '';
   const body = input?.body?.trim() ?? '';
@@ -96,17 +114,33 @@ export async function POST(request: Request) {
     return json(400, { error: 'invalid-message' });
   }
   const url = typeof input?.url === 'string' && input.url.startsWith('/') ? input.url : '/';
-  const msg = { title, body, url };
+  const texts: Record<string, Text> = {};
+  for (const lang of ['fr', 'en']) {
+    const v = input?.variants?.[lang];
+    const vt = typeof v?.title === 'string' ? v.title.trim() : '';
+    const vb = typeof v?.body === 'string' ? v.body.trim() : '';
+    if (vt && vt.length <= 80 && vb && vb.length <= 300) texts[lang] = { title: vt, body: vb };
+  }
+  const msgFor = (d: QueryDocumentSnapshot): Payload => ({ ...(texts[d.get('lang') as string] ?? { title, body }), url });
 
-  // 3. Destinataires ayant accepté ce type de notification
+  // 3. Salon visé : celui du gérant (imposé), ou celui choisi par le super-admin (facultatif)
+  const salonId = role === 'admin' ? ((caller.get('salonId') as string | undefined) ?? LEGACY_SALON_ID) : typeof input?.salonId === 'string' && input.salonId ? input.salonId : null;
+  if (role === 'admin' && input?.salonId && input.salonId !== salonId) return json(403, { error: 'other-salon' });
+
+  // 4. Destinataires ayant accepté ce type de notification (et, pour un salon, ayant déjà réservé chez lui)
   const snap = await db.collection('pushTokens').where(`prefs.${kind}`, '==', true).get();
-  const expo = snap.docs.filter((d) => d.get('type') === 'expo');
-  const web = snap.docs.filter((d) => d.get('type') === 'web');
-  const [e, w] = await Promise.all([sendExpo(expo, msg), sendWeb(web, msg)]);
+  let docs = snap.docs;
+  if (salonId) {
+    const clients = new Set((await db.collection('bookings').where('salonId', '==', salonId).select('userId').get()).docs.map((b) => b.get('userId') as string));
+    docs = docs.filter((d) => clients.has(d.get('userId')));
+  }
+  const expo = docs.filter((d) => d.get('type') === 'expo');
+  const web = docs.filter((d) => d.get('type') === 'web');
+  const [e, w] = await Promise.all([sendExpo(expo, msgFor), sendWeb(web, msgFor)]);
 
-  // 4. Ménage : appareils désinscrits
+  // 5. Ménage : appareils désinscrits
   const dead = [...e.dead, ...w.dead];
   await Promise.all(dead.map((d) => d.ref.delete()));
 
-  return json(200, { recipients: snap.size, sent: e.sent + w.sent, removed: dead.length });
+  return json(200, { recipients: docs.length, sent: e.sent + w.sent, removed: dead.length });
 }

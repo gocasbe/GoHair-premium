@@ -1,5 +1,4 @@
 import { Feather } from '@expo/vector-icons';
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useState } from 'react';
@@ -7,11 +6,13 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Feedback';
-import { Avatar, IconButton, SectionTitle } from '@/components/ui/Primitives';
+import { Avatar, Empty, Header, IconButton, SectionTitle } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
-import { L, MAX_SERVICES, salons } from '@/lib/data';
+import dayjs from 'dayjs';
+import { Photo } from '@/components/Photo';
+import { L, MAX_SERVICES, WEEKDAYS, fmtTime, hoursOn, weekdayOf } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
-import { store, useStore } from '@/lib/store';
+import { store, useSalon, useSalonCatalog, useStore } from '@/lib/store';
 import { colors, radius, shadow } from '@/lib/theme';
 
 /** Fiche salon : photo immersive, réassurance, choix des prestations, barre d'action collée en bas. */
@@ -21,11 +22,14 @@ export default function SalonScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const toast = useToast();
-  const salon = salons.find((s) => s.id === id) ?? salons[0];
-  const services = useStore((s) => s.services).filter((s) => s.active);
-  const staff = useStore((s) => s.staff).filter((s) => s.active);
-  const fav = useStore((s) => s.favorites).includes(salon.id);
+  const salon = useSalon(id);
+  const catalog = useSalonCatalog(id);
+  const services = catalog.services.filter((s) => s.active);
+  const staff = catalog.staff.filter((s) => s.active);
+  const fav = useStore((s) => s.favorites).includes(id);
+  const salonsLoaded = useStore((s) => s.salonsLoaded);
   const [sel, setSel] = useState<string[]>(service ? [service] : []);
+  const [showHours, setShowHours] = useState(false);
 
   const chosen = services.filter((s) => sel.includes(s.id));
   const total = chosen.reduce((n, s) => n + s.price, 0);
@@ -34,11 +38,22 @@ export default function SalonScreen() {
     setSel((x) => (x.includes(sid) ? x.filter((i) => i !== sid) : [...x, sid]));
   };
 
+  if (!salon) {
+    return (
+      <View style={{ flex: 1, paddingTop: insets.top }}>
+        <Header />
+        {salonsLoaded ? <Empty icon="map-pin" title={t('salon.notFound')} text={t('salon.notFoundText')} /> : null}
+      </View>
+    );
+  }
+  const today = dayjs().format('YYYY-MM-DD');
+  const todayHours = hoursOn(salon, today);
+
   return (
     <View style={{ flex: 1 }}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 140 }}>
         <View style={{ height: 300 }}>
-          <Image source={salon.image} style={StyleSheet.absoluteFill} contentFit="cover" />
+          <Photo photoId={salon.photoId} fallback={salon.image} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} />
           <LinearGradient colors={['rgba(0,0,0,0.35)', 'transparent']} style={[StyleSheet.absoluteFill, { height: 120 }]} />
           <View style={[styles.bar, { top: insets.top + 8 }]}>
             <IconButton icon="arrow-left" label={t('back')} onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))} />
@@ -50,30 +65,56 @@ export default function SalonScreen() {
           <Text variant="display" style={{ fontSize: 28 }}>
             {salon.name}
           </Text>
-          <View style={styles.meta}>
-            <Feather name="star" size={15} color={colors.gold} />
-            <Text weight="bold">{salon.rating.toFixed(1)}</Text>
-            <Text color={colors.muted}>({t('reviews', { n: salon.reviews })})</Text>
-          </View>
+          {salon.rating ? (
+            <View style={styles.meta}>
+              <Feather name="star" size={15} color={colors.gold} />
+              <Text weight="bold">{salon.rating.toFixed(1)}</Text>
+              {salon.reviews ? <Text color={colors.muted}>({t('reviews', { n: salon.reviews })})</Text> : null}
+            </View>
+          ) : null}
           <View style={styles.meta}>
             <Feather name="map-pin" size={15} color={colors.muted} />
             <Text color={colors.muted} style={{ flex: 1 }}>
               {salon.address}
             </Text>
           </View>
-          <View style={styles.meta}>
-            <Feather name="clock" size={15} color={colors.success} />
-            <Text color={colors.success} weight="semibold">
-              {L(salon.open, lang)}
+          <Pressable onPress={() => setShowHours((v) => !v)} style={styles.meta} accessibilityRole="button" accessibilityLabel={t('salon.hours')} accessibilityState={{ expanded: showHours }}>
+            <Feather name="clock" size={15} color={todayHours ? colors.success : colors.danger} />
+            <Text color={todayHours ? colors.success : colors.danger} weight="semibold" style={{ flex: 1 }}>
+              {todayHours ? t('salon.openToday', { from: fmtTime(todayHours.open, lang), to: fmtTime(todayHours.close, lang) }) : t('salon.closedToday')}
             </Text>
-          </View>
+            <Feather name={showHours ? 'chevron-up' : 'chevron-down'} size={16} color={colors.muted} />
+          </Pressable>
+          {showHours ? (
+            <View style={styles.hours}>
+              {WEEKDAYS.map((d) => {
+                const h = salon.hours?.[d];
+                const isToday = d === weekdayOf(today);
+                return (
+                  <View key={d} style={styles.hourRow}>
+                    <Text variant="small" weight={isToday ? 'bold' : undefined}>
+                      {t(`wd.${d}`)}
+                    </Text>
+                    <Text variant="small" weight={isToday ? 'bold' : undefined} color={h ? colors.ink : colors.muted}>
+                      {h ? `${fmtTime(h.open, lang)} – ${fmtTime(h.close, lang)}` : t('salon.closed')}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
 
           <SectionTitle title={t('salon.services')} />
+          {catalog.loaded && services.length === 0 ? (
+            <Text color={colors.muted} style={{ marginBottom: 8 }}>
+              {t('salon.noServices')}
+            </Text>
+          ) : null}
           {services.map((s) => {
             const on = sel.includes(s.id);
             return (
               <Pressable key={s.id} onPress={() => toggle(s.id)} accessibilityRole="checkbox" accessibilityState={{ checked: on }} style={[styles.service, shadow.soft, on && { borderColor: colors.accent }]}>
-                <Image source={s.image} style={styles.thumb} contentFit="cover" />
+                <Photo photoId={s.photoId} fallback={s.image} style={styles.thumb} contentFit="cover" />
                 <View style={{ flex: 1 }}>
                   <Text variant="heading" numberOfLines={1}>
                     {L(s.name, lang)}
@@ -89,7 +130,7 @@ export default function SalonScreen() {
             );
           })}
 
-          <SectionTitle title={t('salon.team')} />
+          {staff.length > 0 ? <SectionTitle title={t('salon.team')} /> : null}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 18 }}>
             {staff.map((m) => (
               <View key={m.id} style={{ alignItems: 'center', width: 84 }}>
@@ -129,6 +170,8 @@ const styles = StyleSheet.create({
   bar: { position: 'absolute', left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between' },
   sheet: { marginTop: -28, backgroundColor: colors.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 24 },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
+  hours: { marginTop: 10, padding: 14, borderRadius: radius.md, backgroundColor: colors.surface, gap: 6 },
+  hourRow: { flexDirection: 'row', justifyContent: 'space-between' },
   service: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 10, paddingRight: 14, marginBottom: 12, backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1.5, borderColor: 'transparent' },
   thumb: { width: 56, height: 56, borderRadius: 14 },
   check: { width: 32, height: 32, borderRadius: 16, borderWidth: 1.5, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },

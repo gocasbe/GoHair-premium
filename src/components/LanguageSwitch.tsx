@@ -2,6 +2,8 @@ import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { Lang, useI18n } from '@/lib/i18n';
+import { updatePushLang } from '@/lib/push';
+import { resyncReminders } from '@/lib/store';
 import { colors, radius } from '@/lib/theme';
 
 /** Bascule FR / EN ; `light` pour les fonds sombres. */
@@ -13,7 +15,7 @@ export function LanguageSwitch({ light }: { light?: boolean }) {
       {(['fr', 'en'] as Lang[]).map((l) => {
         const on = lang === l;
         return (
-          <Pressable key={l} onPress={() => setLang(l)} accessibilityRole="button" accessibilityLabel={l === 'fr' ? 'Français' : 'English'} style={[styles.item, on && { backgroundColor: light ? '#fff' : colors.ink }]}>
+          <Pressable key={l} onPress={() => setLang(l).then(() => (resyncReminders(), updatePushLang(l)))} accessibilityRole="button" accessibilityLabel={l === 'fr' ? 'Français' : 'English'} style={[styles.item, on && { backgroundColor: light ? '#fff' : colors.ink }]}>
             <Text variant="small" weight="bold" color={on ? (light ? colors.ink : '#fff') : fg} style={{ fontSize: 12 }}>
               {l.toUpperCase()}
             </Text>

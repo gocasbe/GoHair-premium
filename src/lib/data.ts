@@ -8,24 +8,47 @@ export type LText = { fr: string; en: string };
 export const L = (v: LText | string, lang: Lang) => (typeof v === 'string' ? v : v[lang]);
 
 export type Category = 'women' | 'men' | 'kids' | 'care';
-export type Salon = {
-  id: string;
+/** Jours ISO : '1' = lundi … '7' = dimanche. null = fermé ce jour-là. */
+export type Weekday = '1' | '2' | '3' | '4' | '5' | '6' | '7';
+export const WEEKDAYS: Weekday[] = ['1', '2', '3', '4', '5', '6', '7'];
+export type DayHours = { open: string; close: string } | null;
+export type WeekHours = Record<Weekday, DayHours>;
+
+/** Salon tel qu'enregistré dans Firestore (salons/{id}). Le gérant du salon le modifie. */
+export type StoredSalon = {
   name: string;
   area: string;
   address: string;
-  image: ImageSource;
-  rating: number;
-  reviews: number;
   tags: Category[];
-  open: LText;
+  hours: WeekHours;
+  /** Fermetures exceptionnelles (AAAA-MM-JJ) : congés, jours fériés. */
+  closures: string[];
+  /** Salon visible par les clients. */
+  active: boolean;
   /**
    * Identifiant Google de la fiche du salon (Place ID, ex. « ChIJ… »), pour ouvrir directement
    * le formulaire d'avis. À trouver sur https://developers.google.com/maps/documentation/places/web-service/place-id
    */
   googlePlaceId?: string;
+  /** Photo envoyée par le gérant (collection photos), sinon visuel par défaut. */
+  photoId?: string | null;
+  /** Prix d'appel (« dès … ») recalculé quand le gérant modifie ses prestations. */
+  fromPrice?: number | null;
+  /** Note et nombre d'avis réels, si connus (jamais inventés). */
+  rating?: number;
+  reviews?: number;
 };
-export type Service = { id: string; name: LText; category: Category; price: number; duration: number; image: ImageSource; active: boolean };
-export type Staff = { id: string; name: string; role: LText; rating: number; active: boolean };
+export type Salon = StoredSalon & { id: string; /** visuel par défaut (local) */ image: ImageSource };
+export type Service = { id: string; name: LText; category: Category; price: number; duration: number; image: ImageSource; active: boolean; photoId?: string | null };
+export type Staff = {
+  id: string;
+  name: string;
+  role: LText;
+  rating?: number;
+  active: boolean;
+  /** Jours d'absence (AAAA-MM-JJ) : congés, formation… */
+  absences?: string[];
+};
 export type BookingStatus = 'pending' | 'confirmed' | 'done' | 'canceled';
 export type Booking = {
   id: string;
@@ -59,10 +82,8 @@ export type Booking = {
 export type Slot = { id: string; salonId: string; date: string; time: string; staffId: string; bookingId: string };
 export const slotId = (b: { salonId: string; date: string; time: string; staffId: string }) => `${b.salonId}_${b.date}_${b.time}_${b.staffId}`;
 
-/** Pas du planning (minutes), ouverture et fermeture du salon. */
+/** Pas du planning (minutes). */
 export const SLOT_MINUTES = 30;
-export const OPENING = '09:00';
-export const CLOSING = '19:00';
 
 export const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 export const fromMinutes = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -71,8 +92,43 @@ export const endTime = (time: string, duration = SLOT_MINUTES) => fromMinutes(to
 /** Créneaux de 30 min occupés par un rendez-vous (au moins un). 90 min à 10:00 → 10:00, 10:30, 11:00. */
 export const coveredTimes = (time: string, duration = SLOT_MINUTES) =>
   Array.from({ length: Math.max(1, Math.ceil(duration / SLOT_MINUTES)) }, (_, i) => fromMinutes(toMinutes(time) + i * SLOT_MINUTES));
-/** Le rendez-vous se termine avant la fermeture. */
-export const fitsBeforeClosing = (time: string, duration = SLOT_MINUTES) => toMinutes(time) + duration <= toMinutes(CLOSING);
+/** Le rendez-vous se termine au plus tard à l'heure de fermeture. */
+export const fitsBeforeClosing = (time: string, duration: number, close: string) => toMinutes(time) + duration <= toMinutes(close);
+
+/** Jour ISO d'une date AAAA-MM-JJ. */
+export const weekdayOf = (date: string): Weekday => String(dayjs(date).day() || 7) as Weekday;
+/** Horaires du salon ce jour-là (null : fermé, y compris fermeture exceptionnelle). */
+export const hoursOn = (salon: Pick<Salon, 'hours' | 'closures'>, date: string): DayHours =>
+  salon.closures?.includes(date) ? null : (salon.hours?.[weekdayOf(date)] ?? null);
+/** Heures de début possibles ce jour-là (toutes les 30 min, de l'ouverture à la dernière demi-heure). */
+export const slotsOn = (salon: Pick<Salon, 'hours' | 'closures'>, date: string): string[] => {
+  const h = hoursOn(salon, date);
+  if (!h) return [];
+  const n = (toMinutes(h.close) - toMinutes(h.open)) / SLOT_MINUTES;
+  return Array.from({ length: Math.max(0, Math.floor(n)) }, (_, i) => fromMinutes(toMinutes(h.open) + i * SLOT_MINUTES));
+};
+/** Coiffeur·se qui travaille ce jour-là (actif·ve et pas en absence). */
+export const worksOn = (m: Staff, date: string) => m.active && !(m.absences ?? []).includes(date);
+
+/** Horaires par défaut d'un nouveau salon : lundi au samedi 9 h – 19 h, dimanche fermé. */
+export const DEFAULT_HOURS: WeekHours = {
+  '1': { open: '09:00', close: '19:00' },
+  '2': { open: '09:00', close: '19:00' },
+  '3': { open: '09:00', close: '19:00' },
+  '4': { open: '09:00', close: '19:00' },
+  '5': { open: '09:00', close: '19:00' },
+  '6': { open: '09:00', close: '19:00' },
+  '7': null,
+};
+/** Identifiant de salon : minuscules, chiffres et tirets (utilisé dans les verrous de créneaux). */
+export const salonSlug = (name: string) =>
+  name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
 /** Identifiants des verrous d'une réservation (aucun si pas de coiffeur attribué : anciennes réservations). */
 export const slotIdsOf = (b: Pick<Booking, 'salonId' | 'date' | 'time' | 'staffId' | 'duration'>) =>
   b.staffId ? coveredTimes(b.time, b.duration).map((time) => slotId({ salonId: b.salonId, date: b.date, time, staffId: b.staffId! })) : [];
@@ -92,11 +148,19 @@ export const reviewUrl = (s: Pick<Salon, 'name' | 'address' | 'googlePlaceId'>) 
 
 export const SALON_ID = 'studio-lumiere'; // salon géré par l'espace admin
 
-export const salons: Salon[] = [
-  { id: SALON_ID, name: 'Studio Lumière', area: 'Mons centre', address: 'Rue de Nimy 12, 7000 Mons', image: img.salon, rating: 4.9, reviews: 214, tags: ['women', 'men', 'care'], open: { fr: "Ouvert jusqu'à 19 h", en: 'Open until 7 pm' } },
-  { id: 'atelier-capillaire', name: 'Atelier Capillaire', area: 'Jemappes', address: 'Rue de Bouzanton 8, 7012 Mons', image: img.hairStyle, rating: 4.8, reviews: 132, tags: ['women', 'kids'], open: { fr: "Ouvert jusqu'à 18 h", en: 'Open until 6 pm' } },
-  { id: 'maison-lea', name: 'Maison Léa', area: 'Nimy', address: 'Avenue Reine Astrid 41, 7020 Nimy', image: img.makeup, rating: 4.7, reviews: 98, tags: ['women', 'care'], open: { fr: "Ouvert jusqu'à 19 h", en: 'Open until 7 pm' } },
-  { id: 'art-du-cheveu', name: "L'Art du Cheveu", area: 'Cuesmes', address: 'Rue du Grand Peuple 3, 7033 Cuesmes', image: img.hairColor, rating: 4.9, reviews: 176, tags: ['men', 'kids'], open: { fr: "Ouvert jusqu'à 18 h 30", en: 'Open until 6:30 pm' } },
+/** Visuels par défaut des salons de démonstration (tant qu'aucune photo n'est envoyée). */
+const demoImages: Record<string, ImageSource> = { [SALON_ID]: img.salon, 'atelier-capillaire': img.hairStyle, 'maison-lea': img.makeup, 'art-du-cheveu': img.hairColor };
+export const salonImage = (id: string): ImageSource => demoImages[id] ?? img.salon;
+
+/**
+ * Salons de démonstration (Mons), créés en base par le super-admin (« Créer les salons de démo »)
+ * ou par le gérant de Studio Lumière à sa première connexion. Aucune note inventée.
+ */
+export const demoSalons: (StoredSalon & { id: string })[] = [
+  { id: SALON_ID, name: 'Studio Lumière', area: 'Mons centre', address: 'Rue de Nimy 12, 7000 Mons', tags: ['women', 'men', 'care'], hours: DEFAULT_HOURS, closures: [], active: true },
+  { id: 'atelier-capillaire', name: 'Atelier Capillaire', area: 'Jemappes', address: 'Rue de Bouzanton 8, 7012 Mons', tags: ['women', 'kids'], hours: { ...DEFAULT_HOURS, '1': null, '6': { open: '09:00', close: '17:00' } }, closures: [], active: true },
+  { id: 'maison-lea', name: 'Maison Léa', area: 'Nimy', address: 'Avenue Reine Astrid 41, 7020 Nimy', tags: ['women', 'care'], hours: DEFAULT_HOURS, closures: [], active: true },
+  { id: 'art-du-cheveu', name: "L'Art du Cheveu", area: 'Cuesmes', address: 'Rue du Grand Peuple 3, 7033 Cuesmes', tags: ['men', 'kids'], hours: { ...DEFAULT_HOURS, '1': null }, closures: [], active: true },
 ];
 
 export const initialServices: Service[] = [
@@ -119,7 +183,4 @@ export const initialStaff: Staff[] = [
 /** Données de réservation vides (sans démo). */
 export const initialBookings: Booking[] = [];
 
-/** Créneaux de 30 min de 09:00 à 18:30 (dernier départ possible pour une prestation de 30 min). */
-export const SLOTS: string[] = Array.from({ length: (toMinutes(CLOSING) - toMinutes(OPENING)) / SLOT_MINUTES }, (_, i) => fromMinutes(toMinutes(OPENING) + i * SLOT_MINUTES));
-/** Capacité simultanée du salon = nombre de coiffeurs actifs (au moins 1). */
 export const fmtTime = (t: string, lang: Lang) => (lang === 'fr' ? t.replace(':', ' h ').replace(' h 00', ' h') : dayjs(`2000-01-01 ${t}`).format('h:mm A'));

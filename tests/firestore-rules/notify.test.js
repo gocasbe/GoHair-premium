@@ -1,5 +1,6 @@
 // Test de bout en bout de api/notify.ts sur les émulateurs (Auth + Firestore) :
-// contrôle d'accès, validation du message, ciblage par préférence, envoi Web Push réel
+// contrôle d'accès, validation du message, ciblage par préférence et par salon, langue de chaque appareil,
+// envoi Web Push réel
 // (chiffrement compris) vers un faux service de push local, ménage des abonnements expirés.
 import { execFileSync } from 'node:child_process';
 import { createECDH, randomBytes } from 'node:crypto';
@@ -38,7 +39,18 @@ const signUp = async (email) => {
   return res.json();
 };
 
-let POST, db, adminToken, clientToken;
+let POST, db, adminToken, clientToken, superToken;
+// Expo Push (exp.host) simulé : on capture les messages envoyés
+const expoSent = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  if (String(url).startsWith('https://exp.host/')) {
+    const msgs = JSON.parse(init.body);
+    expoSent.push(...msgs);
+    return Response.json({ data: msgs.map(() => ({ status: 'ok' })) });
+  }
+  return realFetch(url, init);
+};
 const call = (token, body) =>
   POST(new Request('http://localhost/api/notify', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }));
 
@@ -62,18 +74,31 @@ before(async () => {
 
   const boss = await signUp(`boss${Date.now()}@test.be`);
   const client = await signUp(`client${Date.now()}@test.be`);
+  const other = await signUp(`other${Date.now()}@test.be`);
+  const gocas = await signUp(`gocas${Date.now()}@test.be`);
   adminToken = boss.idToken;
   clientToken = client.idToken;
-  await db.doc(`users/${boss.localId}`).set({ email: 'boss@test.be', role: 'admin' });
+  superToken = gocas.idToken;
+  await db.doc(`users/${boss.localId}`).set({ email: 'boss@test.be', role: 'admin', salonId: 'studio-lumiere' });
   await db.doc(`users/${client.localId}`).set({ email: 'client@test.be', role: 'client' });
+  await db.doc(`users/${other.localId}`).set({ email: 'other@test.be', role: 'client' });
+  await db.doc(`users/${gocas.localId}`).set({ email: 'gocas@test.be', role: 'superadmin' });
+  await Promise.all((await db.collection('bookings').get()).docs.map((d) => d.ref.delete()));
+  // client : déjà venu chez Studio Lumière ; other : seulement à l'Atelier
+  await db.doc('bookings/n1').set({ salonId: 'studio-lumiere', userId: client.localId, date: '2030-01-15', time: '10:00', status: 'done' });
+  await db.doc('bookings/n2').set({ salonId: 'atelier-capillaire', userId: other.localId, date: '2030-01-15', time: '10:00', status: 'done' });
 
   const prefs = (promos, availability) => ({ promos, availability });
   await db.doc('pushTokens/web_ok').set({ userId: client.localId, type: 'web', subscription: subscription('ok'), prefs: prefs(true, false) });
   await db.doc('pushTokens/web_expired').set({ userId: client.localId, type: 'web', subscription: subscription('expired'), prefs: prefs(true, true) });
-  await db.doc('pushTokens/web_nopromo').set({ userId: client.localId, type: 'web', subscription: subscription('nopromo'), prefs: prefs(false, true) });
+  await db.doc('pushTokens/web_nopromo').set({ userId: client.localId, type: 'web', subscription: subscription('nopromo'), prefs: prefs(false, true), lang: 'fr' });
+  await db.doc('pushTokens/expo_other').set({ userId: other.localId, type: 'expo', token: 'ExponentPushToken[other]', prefs: prefs(true, true), lang: 'en' });
 });
 
-after(() => server.close());
+after(() => {
+  server.close();
+  globalThis.fetch = realFetch;
+});
 
 describe('POST /api/notify', () => {
   it('refuse sans jeton ou avec un jeton invalide (401)', async () => {
@@ -110,5 +135,24 @@ describe('POST /api/notify', () => {
     const out = await (await call(adminToken, { kind: 'availability', title: 'Un créneau vient de se libérer', body: 'Studio Lumière : 15 h' })).json();
     assert.deepEqual(out, { recipients: 1, sent: 1, removed: 0 });
     assert.deepEqual(received.map((r) => r.url), ['/nopromo']);
+  });
+
+  it("un gérant ne vise que les clients de son salon, jamais ceux d'un autre", async () => {
+    expoSent.length = 0;
+    const out = await (await call(adminToken, { kind: 'availability', title: 'a', body: 'b', salonId: 'studio-lumiere' })).json();
+    assert.equal(out.recipients, 1);
+    assert.equal(expoSent.length, 0);
+    assert.equal((await call(adminToken, { kind: 'availability', title: 'a', body: 'b', salonId: 'atelier-capillaire' })).status, 403);
+  });
+
+  it('le super-admin vise un salon ou tous les clients, chacun dans sa langue', async () => {
+    expoSent.length = 0;
+    received.length = 0;
+    const variants = { fr: { title: 'Créneau libre', body: 'Demain 15 h' }, en: { title: 'Free slot', body: 'Tomorrow 3 pm' } };
+    const one = await (await call(superToken, { kind: 'availability', title: 'x', body: 'y', salonId: 'atelier-capillaire', variants })).json();
+    assert.equal(one.recipients, 1);
+    assert.deepEqual(expoSent.map((m) => [m.title, m.body]), [['Free slot', 'Tomorrow 3 pm']]);
+    const all = await (await call(superToken, { kind: 'availability', title: 'x', body: 'y', variants })).json();
+    assert.equal(all.recipients, 2);
   });
 });

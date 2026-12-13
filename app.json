@@ -36,8 +36,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Autoriser l'acc\u00e8s \u00e0 vos photos pour choisir un avatar.",
-          "cameraPermission": "Autoriser l'acc\u00e8s \u00e0 la cam\u00e9ra pour prendre un avatar."
+          "photosPermission": "Autoriser l'acc\u00e8s \u00e0 vos photos pour ajouter les photos du salon et des prestations.",
+          "cameraPermission": "Autoriser l'acc\u00e8s \u00e0 la cam\u00e9ra pour photographier le salon et les prestations."
         }
       ]
     ],

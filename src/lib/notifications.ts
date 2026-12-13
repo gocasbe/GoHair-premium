@@ -1,3 +1,6 @@
+import { fmtTime } from './data';
+import { storedLang, translate } from './i18n';
+import { dict } from './translations';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
@@ -89,6 +92,8 @@ export function syncReminders(bookings: ReminderBooking[]): Promise<void> {
 async function doSyncReminders(bookings: ReminderBooking[]) {
   if (!remindersSupported) return;
   const prefs = await getNotificationPreferences();
+  // rappel rédigé dans la langue de l'app ; un changement de langue reprogramme les rappels
+  const lang = await storedLang();
 
   // rappels voulus : bookingId → { moment du rendez-vous, moment du rappel }
   const wanted = new Map<string, { at: string; remindAt: Date; booking: ReminderBooking }>();
@@ -108,7 +113,7 @@ async function doSyncReminders(bookings: ReminderBooking[]) {
     const data = n.content.data as { type?: string; bookingId?: string; at?: string } | undefined;
     if (data?.type !== 'reminder') continue;
     const w = data.bookingId ? wanted.get(data.bookingId) : undefined;
-    if (w && w.at === data.at) wanted.delete(data.bookingId!);
+    if (w && w.at === data.at && (data as { lang?: string }).lang === lang) wanted.delete(data.bookingId!);
     else await Notifications.cancelScheduledNotificationAsync(n.identifier);
   }
 
@@ -119,9 +124,9 @@ async function doSyncReminders(bookings: ReminderBooking[]) {
   for (const [bookingId, { at, remindAt, booking }] of wanted) {
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: 'Rappel de rendez-vous',
-        body: `Demain à ${booking.time.replace(':', ' h ').replace(' h 00', ' h')} chez ${booking.salonName}`,
-        data: { type: 'reminder', bookingId, at },
+        title: translate(dict, lang, 'reminder.title'),
+        body: translate(dict, lang, 'reminder.body', { time: fmtTime(booking.time, lang), salon: booking.salonName }),
+        data: { type: 'reminder', bookingId, at, lang },
       },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: remindAt },
     });

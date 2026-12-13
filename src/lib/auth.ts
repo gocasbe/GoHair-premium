@@ -14,16 +14,22 @@ import { doc, setDoc, getDoc } from 'firebase/firestore';
 import { Platform } from 'react-native';
 import { auth, db } from './firebase';
 
-export type Role = 'client' | 'admin';
+/** client · admin = gérant d'un salon (salonId) · superadmin = GOCAS, tous les salons. */
+export type Role = 'client' | 'admin' | 'superadmin';
 
-/** Lit le rôle dans Firestore ; 'client' par défaut (document absent, champ manquant ou erreur réseau). */
-async function fetchRole(uid: string): Promise<Role> {
+/** Salon géré par défaut par un ancien compte gérant (avant le multi-salons, sans salonId). */
+export const LEGACY_SALON_ID = 'studio-lumiere';
+
+/** Lit le rôle (et le salon géré) dans Firestore ; 'client' par défaut (document absent ou erreur réseau). */
+async function fetchRole(uid: string): Promise<{ role: Role; salonId: string | null }> {
   try {
-    const snap = await getDoc(doc(db, 'users', uid));
-    return snap.data()?.role === 'admin' ? 'admin' : 'client';
+    const data = (await getDoc(doc(db, 'users', uid))).data();
+    if (data?.role === 'superadmin') return { role: 'superadmin', salonId: null };
+    if (data?.role === 'admin') return { role: 'admin', salonId: typeof data.salonId === 'string' ? data.salonId : LEGACY_SALON_ID };
+    return { role: 'client', salonId: null };
   } catch (e) {
     console.warn('Unable to read user role:', e);
-    return 'client';
+    return { role: 'client', salonId: null };
   }
 }
 
@@ -49,6 +55,8 @@ export interface AuthUser {
   uid: string;
   email: string;
   role: Role;
+  /** Salon géré (rôle admin uniquement). */
+  salonId: string | null;
   emailVerified: boolean;
 }
 
@@ -76,6 +84,7 @@ export async function registerWithEmail(email: string, password: string, name?: 
     uid: userCredential.user.uid,
     email: userCredential.user.email!,
     role,
+    salonId: null,
     emailVerified: userCredential.user.emailVerified
   };
 }
@@ -86,12 +95,13 @@ export async function registerWithEmail(email: string, password: string, name?: 
 export async function signInWithEmail(email: string, password: string): Promise<AuthUser> {
   const userCredential: UserCredential = await signInWithEmailAndPassword(auth, email, password);
   
-  const role = await fetchRole(userCredential.user.uid);
+  const { role, salonId } = await fetchRole(userCredential.user.uid);
   
   return {
     uid: userCredential.user.uid,
     email: userCredential.user.email!,
     role,
+    salonId,
     emailVerified: userCredential.user.emailVerified
   };
 }
@@ -114,6 +124,7 @@ export async function signInWithGoogle(): Promise<AuthUser> {
   const userDoc = await getDoc(doc(db, 'users', userCredential.user.uid));
   
   let role: Role = 'client';
+  let salonId: string | null = null;
   if (!userDoc.exists()) {
     // Nouvel utilisateur, créer le document
     role = 'client';
@@ -123,13 +134,14 @@ export async function signInWithGoogle(): Promise<AuthUser> {
       createdAt: new Date().toISOString()
     });
   } else {
-    role = userDoc.data()?.role === 'admin' ? 'admin' : 'client';
+    ({ role, salonId } = await fetchRole(userCredential.user.uid));
   }
   
   return {
     uid: userCredential.user.uid,
     email: userCredential.user.email!,
     role,
+    salonId,
     emailVerified: userCredential.user.emailVerified
   };
 }
@@ -164,11 +176,12 @@ export async function signOut(): Promise<void> {
 export function onAuthStateChange(callback: (user: AuthUser | null) => void): () => void {
   return onAuthStateChanged(auth, async (firebaseUser: User | null) => {
     if (firebaseUser) {
-      const role = await fetchRole(firebaseUser.uid);
+      const { role, salonId } = await fetchRole(firebaseUser.uid);
       callback({
         uid: firebaseUser.uid,
         email: firebaseUser.email ?? '',
         role,
+        salonId,
         emailVerified: firebaseUser.emailVerified
       });
     } else {

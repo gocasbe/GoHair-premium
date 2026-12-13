@@ -1,6 +1,6 @@
-import { addDoc, collection, deleteDoc, doc, getDocs, limit, onSnapshot, orderBy, query, runTransaction, setDoc, updateDoc, where, type DocumentData, type Query, type QuerySnapshot } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, deleteField, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, runTransaction, setDoc, updateDoc, where, type DocumentData, type Query, type QuerySnapshot } from 'firebase/firestore';
 import { db } from './firebase';
-import { coveredTimes, slotId, slotIdsOf, type Booking, type BookingStatus, type Service, type Slot, type Staff } from './data';
+import { coveredTimes, slotId, slotIdsOf, type Booking, type BookingStatus, type Service, type Slot, type Staff, type StoredSalon } from './data';
 
 /**
  * Accès Firestore (réservations, prestations, équipe).
@@ -13,6 +13,9 @@ const SERVICES = 'services';
 const STAFF = 'staff';
 const PROMOS = 'promos';
 const SLOTS = 'slots';
+const SALONS = 'salons';
+const PHOTOS = 'photos';
+const USERS = 'users';
 
 /** Firestore refuse les valeurs `undefined` : on les retire avant écriture. */
 const clean = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as DocumentData;
@@ -137,58 +140,134 @@ const listen = (q: Query<DocumentData>, what: string, callback: Listener) =>
 export const subscribeToUserBookings = (userId: string, callback: Listener) =>
   listen(query(collection(db, BOOKINGS), where('userId', '==', userId)), 'bookings/user', callback);
 
-/** Espace admin : toutes les réservations à partir d'une date (historique récent + à venir). */
-export const subscribeToBookingsSince = (date: string, callback: Listener) =>
-  listen(query(collection(db, BOOKINGS), where('date', '>=', date)), 'bookings/since', callback);
+/**
+ * Espace gérant : réservations d'un salon à partir d'une date (historique récent + à venir).
+ * salonId null (super-admin, « tous les salons ») : toutes les réservations.
+ * Index composite requis : bookings (salonId, date) — voir firestore.indexes.json.
+ */
+export const subscribeToBookingsSince = (salonId: string | null, date: string, callback: Listener) =>
+  listen(
+    salonId
+      ? query(collection(db, BOOKINGS), where('salonId', '==', salonId), where('date', '>=', date))
+      : query(collection(db, BOOKINGS), where('date', '>=', date)),
+    'bookings/since',
+    callback,
+  );
 
-// === PRESTATIONS ===
+// === SALONS ===
 
-export type StoredService = Omit<Service, 'image'>;
-
-/** Création ou mise à jour (upsert) avec un identifiant choisi par l'app. */
-export async function saveService({ id, ...data }: StoredService): Promise<void> {
-  await setDoc(doc(db, SERVICES, id), clean(data), { merge: true });
+export function subscribeToSalons(callback: (salons: (StoredSalon & { id: string })[]) => void): () => void {
+  return onSnapshot(collection(db, SALONS), (snap) => callback(rows<StoredSalon & { id: string }>(snap)), onError('salons'));
 }
 
-export async function deleteService(id: string): Promise<void> {
-  await deleteDoc(doc(db, SERVICES, id));
+/** Création ou mise à jour d'un salon (gérant : le sien ; super-admin : tous). */
+export async function saveSalon(id: string, data: Partial<StoredSalon>): Promise<void> {
+  await setDoc(doc(db, SALONS, id), clean(data), { merge: true });
+}
+
+export async function salonExists(id: string): Promise<boolean> {
+  return (await getDoc(doc(db, SALONS, id))).exists();
+}
+
+// === PRESTATIONS ET ÉQUIPE (par salon) ===
+
+export type StoredService = Omit<Service, 'image'>;
+const services = (salonId: string) => collection(db, SALONS, salonId, SERVICES);
+const staffOf = (salonId: string) => collection(db, SALONS, salonId, STAFF);
+
+/** Création ou mise à jour (upsert) avec un identifiant choisi par l'app. */
+export async function saveService(salonId: string, { id, ...data }: StoredService): Promise<void> {
+  await setDoc(doc(services(salonId), id), clean(data), { merge: true });
+}
+
+export async function deleteService(salonId: string, id: string): Promise<void> {
+  await deleteDoc(doc(services(salonId), id));
+}
+
+export function subscribeToServices(salonId: string, callback: (services: StoredService[]) => void): () => void {
+  return onSnapshot(services(salonId), (snap) => callback(rows<StoredService>(snap)), onError('services'));
+}
+
+export async function saveStaff(salonId: string, { id, ...data }: Staff): Promise<void> {
+  await setDoc(doc(staffOf(salonId), id), clean(data), { merge: true });
+}
+
+export async function deleteStaff(salonId: string, id: string): Promise<void> {
+  await deleteDoc(doc(staffOf(salonId), id));
+}
+
+export function subscribeToStaff(salonId: string, callback: (staff: Staff[]) => void): () => void {
+  return onSnapshot(staffOf(salonId), (snap) => callback(rows<Staff>(snap)), onError('staff'));
 }
 
 /**
- * Les règles Firestore vérifient le prix d'une réservation à partir des documents `services` :
- * le catalogue doit donc exister en base. Appelé à l'ouverture de l'espace gérant.
- * On vérifie la base elle-même (pas l'état local, qui peut ne pas être encore chargé)
- * pour ne jamais écraser des prix déjà modifiés par le gérant.
+ * Prépare un salon en base s'il n'y est pas encore : fiche, prestations, équipe.
+ * - Les règles vérifient prix, durées, horaires et équipe à partir de ces documents : ils doivent exister.
+ * - Migration : Studio Lumière reprend le catalogue de l'ancienne version (collections services / staff
+ *   à la racine), pour ne pas perdre les prix déjà modifiés par le gérant.
+ * On lit la base elle-même (jamais l'état local) pour ne rien écraser.
  */
-export async function seedServicesIfEmpty(services: StoredService[]): Promise<boolean> {
-  const existing = await getDocs(query(collection(db, SERVICES), limit(1)));
-  if (!existing.empty) return false;
-  await Promise.all(services.map(saveService));
-  return true;
+export async function ensureSalonInDb(salon: StoredSalon & { id: string }, defaults: { services: StoredService[]; staff: Staff[] }, legacy: boolean): Promise<void> {
+  const { id, ...data } = salon;
+  if (!(await salonExists(id))) await saveSalon(id, data);
+  const [svc, stf] = await Promise.all([getDocs(query(services(id), limit(1))), getDocs(query(staffOf(id), limit(1)))]);
+  if (svc.empty) {
+    const old = legacy ? rows<StoredService>(await getDocs(collection(db, SERVICES))) : [];
+    await Promise.all((old.length ? old : defaults.services).map((x) => saveService(id, x)));
+  }
+  if (stf.empty) {
+    const old = legacy ? rows<Staff>(await getDocs(collection(db, STAFF))) : [];
+    await Promise.all((old.length ? old : defaults.staff).map((x) => saveStaff(id, x)));
+  }
 }
 
-export function subscribeToServices(callback: (services: StoredService[]) => void): () => void {
-  return onSnapshot(collection(db, SERVICES), (snap) => callback(rows<StoredService>(snap)), onError('services'));
+// === PHOTOS (compressées, stockées dans Firestore) ===
+
+/**
+ * Une photo = un document photos/{id} contenant l'image JPEG en data URI (~800 px, < 300 Ko).
+ * Séparée des fiches pour ne charger les images que lorsqu'elles s'affichent.
+ */
+export async function savePhoto(salonId: string, data: string): Promise<string> {
+  const ref = doc(collection(db, PHOTOS));
+  await setDoc(ref, { salonId, data, createdAt: new Date().toISOString() });
+  return ref.id;
 }
 
-// === ÉQUIPE ===
-
-export async function saveStaff({ id, ...data }: Staff): Promise<void> {
-  await setDoc(doc(db, STAFF, id), clean(data), { merge: true });
+export async function deletePhoto(id: string): Promise<void> {
+  await deleteDoc(doc(db, PHOTOS, id));
 }
 
-export async function deleteStaff(id: string): Promise<void> {
-  await deleteDoc(doc(db, STAFF, id));
+export async function loadPhoto(id: string): Promise<string | null> {
+  const snap = await getDoc(doc(db, PHOTOS, id));
+  return (snap.data()?.data as string | undefined) ?? null;
 }
 
-export function subscribeToStaff(callback: (staff: Staff[]) => void): () => void {
-  return onSnapshot(collection(db, STAFF), (snap) => callback(rows<Staff>(snap)), onError('staff'));
+// === GÉRANTS (super-admin) ===
+
+export type UserProfile = { id: string; email: string; name?: string; role: 'client' | 'admin' | 'superadmin'; salonId?: string };
+
+/** Super-admin : profils par e-mail (pour nommer un gérant) ou gérants d'un salon. */
+export async function findUserByEmail(email: string): Promise<UserProfile | null> {
+  const e = email.trim();
+  const snap = await getDocs(query(collection(db, USERS), where('email', 'in', [...new Set([e, e.toLowerCase()])]), limit(1)));
+  return snap.empty ? null : rows<UserProfile>(snap)[0];
+}
+
+export function subscribeToManagers(callback: (managers: UserProfile[]) => void): () => void {
+  return onSnapshot(query(collection(db, USERS), where('role', '==', 'admin')), (snap) => callback(rows<UserProfile>(snap)), onError('managers'));
+}
+
+/** Nomme (salonId) ou retire (null) un gérant. */
+export async function setManager(uid: string, salonId: string | null): Promise<void> {
+  await updateDoc(doc(db, USERS, uid), salonId ? { role: 'admin', salonId } : { role: 'client', salonId: deleteField() });
 }
 
 // === PROMOS ===
 
 export type StoredPromo = {
   id: string;
+  /** Salon qui publie (affiché avec l'annonce). */
+  salonId?: string;
   title: string;
   body: string;
   /** ISO : date de publication */

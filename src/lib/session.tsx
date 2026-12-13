@@ -9,6 +9,10 @@ type SessionValue = {
   uid: string | null;
   email: string | null;
   role: Role | null;
+  /** Salon géré (gérant) ; null pour un client ou le super-admin. */
+  salonId: string | null;
+  /** Accès à l'espace gérant (gérant d'un salon ou super-admin). */
+  isStaff: boolean;
   emailVerified: boolean;
   signIn: (user: AuthUser) => Promise<void>;
   signOut: () => Promise<void>;
@@ -61,6 +65,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       uid: auth?.uid ?? null,
       email: auth?.email ?? null,
       role: auth?.role ?? null,
+      salonId: auth?.salonId ?? null,
+      isStaff: auth?.role === 'admin' || auth?.role === 'superadmin',
       emailVerified: auth?.emailVerified ?? false,
       signIn: (user) => change(user),
       signOut: async () => {

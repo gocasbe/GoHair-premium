@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { onAuthStateChanged } from 'firebase/auth';
 import dayjs from 'dayjs';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Booking, BookingStatus, Service, Slot, Staff, initialServices, initialStaff, salons } from './data';
+import { Booking, BookingStatus, Salon, Service, Slot, Staff, StoredSalon, demoSalons, initialServices, initialStaff, salonImage } from './data';
 import { syncReminders } from './notifications';
 import { auth } from './firebase';
 import {
@@ -14,10 +14,12 @@ import {
   type StoredPromo,
   deleteService,
   deleteStaff,
+  ensureSalonInDb,
+  saveSalon,
   saveService,
   saveStaff,
   subscribeToBookingsSince,
-  seedServicesIfEmpty,
+  subscribeToSalons,
   setBookingStatus,
   subscribeToSalonDaySlots,
   moveBooking,
@@ -28,26 +30,40 @@ import {
   type StoredService,
 } from './firestore';
 import { img } from './images';
+import { LEGACY_SALON_ID } from './auth';
 
 /**
- * Store global connecté à Firestore (réservations, services, équipe) + AsyncStorage (favoris).
- * Partagé entre l'espace client et l'espace admin : une réservation créée côté client
- * apparaît immédiatement dans le planning du gérant via Firestore.
+ * Store global connecté à Firestore (salons, réservations, catalogues) + AsyncStorage (favoris).
+ * Partagé entre l'espace client et l'espace gérant : une réservation créée côté client
+ * apparaît immédiatement dans le planning du salon via Firestore.
  */
-type State = { bookings: Booking[]; services: Service[]; staff: Staff[]; favorites: string[]; promos: StoredPromo[]; ready: boolean };
+export type Catalog = { services: Service[]; staff: Staff[]; loaded: boolean };
+type State = {
+  bookings: Booking[];
+  /** Tous les salons en base (actifs ou non) ; les écrans clients filtrent sur `active`. */
+  salons: Salon[];
+  salonsLoaded: boolean;
+  /** Prestations et équipe par salon (chargées à la demande). */
+  catalogs: Record<string, Catalog>;
+  favorites: string[];
+  promos: StoredPromo[];
+  ready: boolean;
+};
 
-let state: State = { bookings: [], services: initialServices, staff: initialStaff, favorites: [], promos: [], ready: false };
+let state: State = { bookings: [], salons: [], salonsLoaded: false, catalogs: {}, favorites: [], promos: [], ready: false };
 const listeners = new Set<() => void>();
 const FAVORITES_KEY = 'favorites';
+const EMPTY_CATALOG: Catalog = { services: [], staff: [], loaded: false };
 
 const commit = (patch: Partial<State>) => {
   state = { ...state, ...patch };
   listeners.forEach((l) => l());
 };
 
-// Les images sont locales (require) : on les réattache aux prestations venant de Firestore.
+// Les visuels par défaut sont locaux (require) : on les réattache aux prestations venant de Firestore.
 const fallbackImage: Record<Service['category'], Service['image']> = { women: img.hairStyle, men: img.spraying, kids: img.shampoo, care: img.faceMassage };
 const withImage = (s: StoredService): Service => ({ ...s, image: initialServices.find((x) => x.id === s.id)?.image ?? fallbackImage[s.category] ?? img.hairStyle });
+const toSalon = (s: StoredSalon & { id: string }): Salon => ({ ...s, tags: s.tags ?? [], closures: s.closures ?? [], image: salonImage(s.id) });
 
 /**
  * Réservations : plusieurs requêtes Firestore ciblées (« flux ») sont fusionnées.
@@ -85,11 +101,12 @@ const watch = (key: string, subscribe: Subscribe) => {
   };
 };
 let stopUserFeed: (() => void) | null = null;
+let stopPromos: (() => void) | null = null;
 
 /** Dernière liste « Mes réservations » reçue : sert à recaler les rappels quand le réglage change. */
 let lastUserBookings: StoredBooking[] = [];
 const reminderList = (list: StoredBooking[]) =>
-  list.map((b) => ({ id: b.id, date: b.date, time: b.time, status: b.status, salonName: salons.find((s) => s.id === b.salonId)?.name ?? 'votre salon' }));
+  list.map((b) => ({ id: b.id, date: b.date, time: b.time, status: b.status, salonName: salonName(b.salonId) }));
 const onUserBookings = (list: StoredBooking[]) => {
   lastUserBookings = list;
   syncReminders(reminderList(list));
@@ -97,21 +114,44 @@ const onUserBookings = (list: StoredBooking[]) => {
 /** Recalcule les rappels (ex. réglage « Rappels » activé / désactivé, autorisation accordée). */
 export const resyncReminders = () => syncReminders(reminderList(lastUserBookings));
 
-// Tant que Firestore n'a aucune prestation / aucun membre, on affiche le catalogue par défaut.
-// À la première modification par le gérant, ce catalogue est d'abord enregistré dans Firestore,
-// sinon ajouter une seule prestation ferait disparaître toutes les autres.
-let servicesInDb = false;
-let staffInDb = false;
-const seedServices = async () => {
-  if (servicesInDb) return;
-  await Promise.all(initialServices.map(({ image: _image, ...s }) => saveService(s)));
-  servicesInDb = true;
+/**
+ * Catalogue d'un salon (prestations + équipe) : écouté tant qu'un écran l'affiche (compteur de références).
+ */
+const catalogFeeds = new Map<string, { refs: number; stop: () => void }>();
+const catalogParts = new Map<string, Set<'services' | 'staff'>>();
+const setCatalog = (salonId: string, part: 'services' | 'staff', patch: Partial<Catalog>) => {
+  const parts = catalogParts.get(salonId) ?? new Set();
+  parts.add(part);
+  catalogParts.set(salonId, parts);
+  const next = { ...(state.catalogs[salonId] ?? EMPTY_CATALOG), ...patch, loaded: parts.size === 2 };
+  commit({ catalogs: { ...state.catalogs, [salonId]: next } });
 };
-const seedStaff = async () => {
-  if (staffInDb) return;
-  await Promise.all(initialStaff.map((s) => saveStaff(s)));
-  staffInDb = true;
+const watchCatalog = (salonId: string) => {
+  const feed = catalogFeeds.get(salonId);
+  if (feed) feed.refs++;
+  else {
+    const stops = [
+      subscribeToServices(salonId, (list) => setCatalog(salonId, 'services', { services: list.map(withImage) })),
+      subscribeToStaff(salonId, (list) => setCatalog(salonId, 'staff', { staff: list })),
+    ];
+    catalogFeeds.set(salonId, { refs: 1, stop: () => stops.forEach((u) => u()) });
+  }
+  return () => {
+    const f = catalogFeeds.get(salonId);
+    if (!f || --f.refs > 0) return;
+    f.stop();
+    catalogFeeds.delete(salonId);
+    catalogParts.delete(salonId);
+  };
 };
+
+/** Prix d'appel (« dès … ») : la prestation active la moins chère. */
+const fromPriceOf = (services: { price: number; active: boolean }[]) => {
+  const prices = services.filter((s) => s.active).map((s) => s.price);
+  return prices.length ? Math.min(...prices) : null;
+};
+const refreshFromPrice = (salonId: string, services: { id: string; price: number; active: boolean }[]) =>
+  saveSalon(salonId, { fromPrice: fromPriceOf(services) }).catch((e) => console.warn('fromPrice update failed:', e));
 
 let started = false;
 const unsubscribers: (() => void)[] = [];
@@ -131,6 +171,10 @@ export async function initializeStore() {
     onAuthStateChanged(auth, (user) => {
       const uid = user?.uid ?? null;
       if (uid !== currentUid) {
+        // promos réservées aux clients connectés : écoute (re)lancée à la connexion, arrêtée à la déconnexion
+        stopPromos?.();
+        stopPromos = uid ? subscribeToPromos((promos) => commit({ promos })) : null;
+        if (!uid) commit({ promos: [] });
         stopUserFeed?.();
         stopUserFeed = uid
           ? watch(`user:${uid}`, (cb) =>
@@ -149,17 +193,13 @@ export async function initializeStore() {
     () => {
       stopUserFeed?.();
       stopUserFeed = null;
+      stopPromos?.();
+      stopPromos = null;
     },
-    // Collection vide (pas encore initialisée) : on garde le catalogue par défaut plutôt qu'un écran vide.
-    subscribeToServices((services) => {
-      servicesInDb = services.length > 0;
-      commit({ services: servicesInDb ? services.map(withImage) : initialServices });
+    subscribeToSalons((list) => {
+      commit({ salons: list.map(toSalon).sort((a, b) => a.name.localeCompare(b.name)), salonsLoaded: true });
+      resyncReminders();
     }),
-    subscribeToStaff((staff) => {
-      staffInDb = staff.length > 0;
-      commit({ staff: staffInDb ? staff : initialStaff });
-    }),
-    subscribeToPromos((promos) => commit({ promos })),
   );
 
   commit({ ready: true });
@@ -197,25 +237,22 @@ export const store = {
       console.error('Error saving favorites:', error);
     }
   },
-  upsertService: async ({ image: _image, ...s }: Service) => {
-    await seedServices();
-    await saveService(s);
+  upsertService: async (salonId: string, { image: _image, ...s }: Service) => {
+    await saveService(salonId, s);
+    const others = (state.catalogs[salonId]?.services ?? []).filter((x) => x.id !== s.id);
+    await refreshFromPrice(salonId, [...others, s]);
   },
-  removeService: async (id: string) => {
-    await seedServices();
-    await deleteService(id);
+  removeService: async (salonId: string, id: string) => {
+    await deleteService(salonId, id);
+    await refreshFromPrice(salonId, (state.catalogs[salonId]?.services ?? []).filter((x) => x.id !== id));
   },
-  upsertStaff: async (s: Staff) => {
-    await seedStaff();
-    await saveStaff(s);
-  },
-  removeStaff: async (id: string) => {
-    await seedStaff();
-    await deleteStaff(id);
-  },
+  upsertStaff: (salonId: string, s: Staff) => saveStaff(salonId, s),
+  removeStaff: (salonId: string, id: string) => deleteStaff(salonId, id),
+  /** Fiche du salon (infos, horaires, fermetures, photo) : gérant du salon ou super-admin. */
+  saveSalon,
   /** Publie une promo : elle apparaît dans l'app de tous les clients connectés. */
-  publishPromo: (title: string, body: string) =>
-    createPromo({ title, body, active: true, createdAt: new Date().toISOString() }),
+  publishPromo: (salonId: string | null, title: string, body: string) =>
+    createPromo({ ...(salonId ? { salonId } : {}), title, body, active: true, createdAt: new Date().toISOString() }),
   setPromoActive,
   removePromo: deletePromo,
 };
@@ -231,23 +268,56 @@ export function useSalonDaySlots(salonId: string, date: string): { slots: Slot[]
   return data?.key === key ? { slots: data.slots, loaded: true } : { slots: [], loaded: false };
 }
 
-/** Espace gérant : enregistre le catalogue par défaut en base s'il n'y est pas encore (contrôle des prix). */
-export function useSeedCatalog() {
-  useEffect(() => {
-    seedServicesIfEmpty(initialServices.map(({ image: _image, ...s }) => s))
-      .then((seeded) => {
-        if (seeded) servicesInDb = true;
-      })
-      .catch((error) => console.error('Catalog seed failed:', error));
-  }, []);
+/** Salons visibles par les clients ; salons de démonstration tant que la base n'en contient aucun. */
+export function useSalons(): Salon[] {
+  const salons = useStore((s) => s.salons);
+  const loaded = useStore((s) => s.salonsLoaded);
+  if (loaded && salons.length === 0) return demoFallback;
+  return salons.filter((s) => s.active);
+}
+const demoFallback: Salon[] = demoSalons.map(toSalon);
+
+/** Un salon par identifiant (actif ou non : un rendez-vous passé peut concerner un salon désactivé). */
+export function useSalon(id: string | null | undefined): Salon | undefined {
+  const salons = useStore((s) => s.salons);
+  if (!id) return undefined;
+  return salons.find((s) => s.id === id) ?? demoFallback.find((s) => s.id === id);
+}
+export const salonName = (id: string) => state.salons.find((s) => s.id === id)?.name ?? demoFallback.find((s) => s.id === id)?.name ?? id;
+
+/** Prestations et équipe d'un salon, écoutées tant que l'écran est affiché. */
+export function useSalonCatalog(salonId: string | null | undefined): Catalog {
+  useEffect(() => (salonId ? watchCatalog(salonId) : undefined), [salonId]);
+  return useStore((s) => (salonId ? (s.catalogs[salonId] ?? EMPTY_CATALOG) : EMPTY_CATALOG));
 }
 
-/** Espace admin : 7 derniers jours (statistiques) + tout ce qui est à venir (planning, demandes). */
-export function useAdminBookings() {
+/**
+ * Espace gérant : prépare le salon en base s'il n'y est pas encore (fiche, prestations, équipe).
+ * Les règles Firestore contrôlent prix, durées, horaires et équipe à partir de ces documents.
+ */
+export function useEnsureSalon(salonId: string | null) {
+  useEffect(() => {
+    if (!salonId) return;
+    const demo = demoSalons.find((s) => s.id === salonId);
+    const salon = demo ?? { ...demoSalons[0], id: salonId, name: salonId, area: '', address: '', tags: [], active: false };
+    ensureSalonInDb(
+      salon,
+      { services: initialServices.map(({ image: _image, ...s }) => s), staff: demo ? initialStaff : [] },
+      salonId === LEGACY_SALON_ID,
+    ).catch((error) => console.error('Salon setup failed:', error));
+  }, [salonId]);
+}
+
+/** Super-admin : crée en base les salons de démonstration manquants (avec leur catalogue). */
+export const seedDemoSalons = () =>
+  Promise.all(demoSalons.map((s) => ensureSalonInDb(s, { services: initialServices.map(({ image: _image, ...x }) => x), staff: initialStaff }, s.id === LEGACY_SALON_ID)));
+
+/** Espace gérant : 7 derniers jours (statistiques) + tout ce qui est à venir, pour un salon (null : tous). */
+export function useAdminBookings(salonId: string | null) {
   useEffect(() => {
     const since = dayjs().subtract(7, 'day').format('YYYY-MM-DD');
-    return watch(`since:${since}`, (cb) => subscribeToBookingsSince(since, cb));
-  }, []);
+    return watch(`since:${salonId ?? '*'}:${since}`, (cb) => subscribeToBookingsSince(salonId, since, cb));
+  }, [salonId]);
 }
 
 /** Dernière promo active, affichée en haut de l'accueil client. */

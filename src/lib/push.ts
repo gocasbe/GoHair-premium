@@ -101,6 +101,12 @@ export async function updatePushPrefs(prefs: PushPrefs): Promise<void> {
   if (id) await updateDoc(doc(db, 'pushTokens', id), { prefs, updatedAt: serverTimestamp() });
 }
 
+/** Langue des notifications reçues sur cet appareil (suit la langue de l'app). */
+export async function updatePushLang(lang: string): Promise<void> {
+  const id = await AsyncStorage.getItem(DEVICE_KEY).catch(() => null);
+  if (id && auth.currentUser) await updateDoc(doc(db, 'pushTokens', id), { lang, updatedAt: serverTimestamp() }).catch(() => {});
+}
+
 /** Désinscrit l'appareil (déconnexion) : le compte suivant sur cet appareil ne reçoit rien de l'ancien. */
 export async function disablePush(): Promise<void> {
   const id = await AsyncStorage.getItem(DEVICE_KEY).catch(() => null);
@@ -111,9 +117,15 @@ export async function disablePush(): Promise<void> {
 
 /**
  * Espace gérant : envoie une notification aux clients qui l'acceptent.
+ * `variants` : texte par langue (chaque appareil le reçoit dans la langue de son app) ; sinon title / body.
  * Renvoie le nombre d'appareils atteints (null si le service n'est pas disponible).
  */
-export async function sendPush(kind: keyof PushPrefs, title: string, body: string, url = '/'): Promise<{ recipients: number; sent: number } | null> {
+/**
+ * Envoi par un gérant : seuls les clients ayant déjà réservé dans son salon sont visés (contrôlé côté serveur).
+ * Super-admin : tous les clients ayant activé ce type de notification.
+ */
+export type PushText = { title: string; body: string };
+export async function sendPush(kind: keyof PushPrefs, title: string, body: string, url = '/', salonId?: string, variants?: Partial<Record<'fr' | 'en', PushText>>): Promise<{ recipients: number; sent: number } | null> {
   const token = await auth.currentUser?.getIdToken();
   if (!token) return null;
   const base = API || (isWeb ? '' : null);
@@ -121,7 +133,7 @@ export async function sendPush(kind: keyof PushPrefs, title: string, body: strin
   const res = await fetch(`${base}/api/notify`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ kind, title, body, url }),
+    body: JSON.stringify({ kind, title, body, url, salonId, variants }),
   });
   if (!res.ok) return null;
   return res.json();

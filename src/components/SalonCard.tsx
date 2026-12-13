@@ -4,22 +4,22 @@ import { useRouter } from 'expo-router';
 import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { Salon, initialServices } from '@/lib/data';
+import { Salon } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
+import { usePhoto } from '@/lib/photos';
 import { store, useStore } from '@/lib/store';
 import { colors, radius, shadow } from '@/lib/theme';
 
-/** Carte salon : grande photo, favori, note et prix d'appel. `wide` = carrousel horizontal. */
+/** Carte salon : grande photo, favori, note (si connue) et prix d'appel. `wide` = carrousel horizontal. */
 export function SalonCard({ salon, wide }: { salon: Salon; wide?: boolean }) {
   const { t, money } = useI18n();
   const router = useRouter();
   const fav = useStore((s) => s.favorites).includes(salon.id);
-  const services = useStore((s) => s.services);
-  const from = Math.min(...(services.length ? services : initialServices).filter((s) => s.active).map((s) => s.price));
+  const image = usePhoto(salon.photoId, salon.image);
   return (
     <Pressable onPress={() => router.push(`/salon/${salon.id}`)} style={({ pressed }) => [styles.card, shadow.soft, wide && { width: 260 }, pressed && { transform: [{ scale: 0.99 }] }]} accessibilityRole="button" accessibilityLabel={salon.name}>
       <View>
-        <Image source={salon.image} style={[styles.image, wide && { height: 170 }]} contentFit="cover" transition={200} />
+        <Image source={image} style={[styles.image, wide && { height: 170 }]} contentFit="cover" transition={200} />
         <Pressable
           onPress={() => store.toggleFavorite(salon.id)}
           hitSlop={8}
@@ -30,23 +30,28 @@ export function SalonCard({ salon, wide }: { salon: Salon; wide?: boolean }) {
         >
           <Feather name="heart" size={18} color={fav ? colors.danger : colors.ink} style={fav ? { fontWeight: '900' } : undefined} />
         </Pressable>
-        <View style={styles.rating}>
-          <Feather name="star" size={12} color={colors.gold} />
-          <Text variant="small" weight="bold" style={{ fontSize: 12 }}>
-            {salon.rating.toFixed(1)}
-          </Text>
-        </View>
+        {salon.rating ? (
+          <View style={styles.rating}>
+            <Feather name="star" size={12} color={colors.gold} />
+            <Text variant="small" weight="bold" style={{ fontSize: 12 }}>
+              {salon.rating.toFixed(1)}
+            </Text>
+          </View>
+        ) : null}
       </View>
       <View style={{ padding: 14 }}>
         <Text variant="heading" numberOfLines={1}>
           {salon.name}
         </Text>
         <Text variant="small" color={colors.muted} numberOfLines={1} style={{ marginTop: 2 }}>
-          {salon.area} · {t('reviews', { n: salon.reviews })}
+          {salon.area}
+          {salon.reviews ? ` · ${t('reviews', { n: salon.reviews })}` : ''}
         </Text>
-        <Text variant="small" weight="semibold" color={colors.accent} style={{ marginTop: 8 }}>
-          {t('from', { price: money(from) })}
-        </Text>
+        {salon.fromPrice != null ? (
+          <Text variant="small" weight="semibold" color={colors.accent} style={{ marginTop: 8 }}>
+            {t('from', { price: money(salon.fromPrice) })}
+          </Text>
+        ) : null}
       </View>
     </Pressable>
   );

@@ -1,9 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
+import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { useActivePromo } from '@/lib/store';
+import { salonName, useActivePromo } from '@/lib/store';
 import { colors, radius } from '@/lib/theme';
 
 const DISMISSED_KEY = 'promo_dismissed';
@@ -15,6 +16,7 @@ const DISMISSED_KEY = 'promo_dismissed';
  */
 export function PromoBanner() {
   const promo = useActivePromo();
+  const router = useRouter();
   const [dismissed, setDismissed] = useState<string | null>(null);
 
   useEffect(() => {
@@ -29,12 +31,18 @@ export function PromoBanner() {
   };
 
   return (
-    <View style={styles.wrap}>
+    <Pressable
+      style={styles.wrap}
+      disabled={!promo.salonId}
+      onPress={() => promo.salonId && router.push(`/salon/${promo.salonId}`)}
+      accessibilityRole={promo.salonId ? 'link' : undefined}
+    >
       <View style={styles.icon}>
         <Feather name="tag" size={16} color={colors.accent} />
       </View>
       <View style={{ flex: 1 }}>
         <Text variant="small" weight="bold">
+          {promo.salonId ? `${salonName(promo.salonId)} · ` : ''}
           {promo.title}
         </Text>
         <Text variant="small" color={colors.muted} style={{ marginTop: 2 }}>
@@ -44,7 +52,7 @@ export function PromoBanner() {
       <Pressable onPress={hide} accessibilityRole="button" accessibilityLabel="Masquer la promotion" hitSlop={10}>
         <Feather name="x" size={16} color={colors.faint} />
       </Pressable>
-    </View>
+    </Pressable>
   );
 }
 

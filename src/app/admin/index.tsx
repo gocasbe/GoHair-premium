@@ -7,9 +7,10 @@ import { SalonFilter, useSalonFilter } from '@/components/SalonFilter';
 import { BarChart, Kpi } from '@/components/ui/Charts';
 import { Card, Empty, SectionTitle } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
+import { worksOn } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
-import { useStore } from '@/lib/store';
+import { useSalonCatalog, useStore } from '@/lib/store';
 
 /** Tableau de bord : 4 KPI, courbe de CA sur 7 jours, file des réservations à traiter. */
 export default function Dashboard() {
@@ -17,7 +18,7 @@ export default function Dashboard() {
   const { email } = useSession();
   const { salonId, matches } = useSalonFilter();
   const all = useStore((s) => s.bookings);
-  const staff = useStore((s) => s.staff);
+  const { staff } = useSalonCatalog(salonId);
 
   const stats = useMemo(() => {
     const mine = all.filter((b) => matches(b.salonId));
@@ -32,7 +33,8 @@ export default function Dashboard() {
     const from = days[0].format('YYYY-MM-DD');
     const clients = new Set(live.filter((b) => b.date >= from && b.date <= today).map((b) => b.customer.toLowerCase())).size;
     // capacité indicative : 8 prestations par coiffeur et par jour
-    const fill = Math.min(100, Math.round((todayList.length / Math.max(1, staff.filter((s) => s.active).length * 8)) * 100));
+    // (tous les salons : non calculé, l'équipe est propre à chaque salon)
+    const fill = salonId ? Math.min(100, Math.round((todayList.length / Math.max(1, staff.filter((s) => worksOn(s, today)).length * 8)) * 100)) : null;
     const pending = mine.filter((b) => b.status === 'pending' && b.date >= today).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
     return { todayCount: todayList.length, revenue, total7: revenue.reduce((n, d) => n + d.value, 0), clients, fill, pending };
   }, [all, staff, salonId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -47,7 +49,7 @@ export default function Dashboard() {
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 14 }}>
           <Kpi icon="calendar" label={t('admin.today')} value={String(stats.todayCount)} hint={t('admin.todayHint', { n: stats.pending.filter((b) => b.date === dayjs().format('YYYY-MM-DD')).length })} />
           <Kpi icon="trending-up" label={t('admin.revenue')} value={money(stats.total7)} tone="gold" />
-          <Kpi icon="pie-chart" label={t('admin.fill')} value={`${stats.fill} %`} hint={t('admin.fillHint')} />
+          <Kpi icon="pie-chart" label={t('admin.fill')} value={stats.fill === null ? '—' : `${stats.fill} %`} hint={t('admin.fillHint')} />
           <Kpi icon="users" label={t('admin.clients')} value={String(stats.clients)} hint={t('admin.clientsHint')} tone="warning" />
         </View>
 

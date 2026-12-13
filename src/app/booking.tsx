@@ -6,12 +6,12 @@ import { Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Feedback';
-import { Card, Chip, Header, Input } from '@/components/ui/Primitives';
+import { Card, Chip, Empty, Header, Input } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
-import { L, SLOTS, coveredTimes, endTime, fitsBeforeClosing, fmtTime, salons } from '@/lib/data';
+import { L, coveredTimes, endTime, fitsBeforeClosing, fmtTime, hoursOn, slotsOn, worksOn } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
 import { SlotTakenError } from '@/lib/firestore';
-import { store, useSalonDaySlots, useStore } from '@/lib/store';
+import { store, useSalon, useSalonCatalog, useSalonDaySlots, useStore } from '@/lib/store';
 import { InstallBanner } from '@/components/InstallBanner';
 import { colors, radius, shadow } from '@/lib/theme';
 
@@ -27,9 +27,9 @@ export default function BookingScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const toast = useToast();
-  const salon = salons.find((s) => s.id === salonId) ?? salons[0];
-  const allServices = useStore((s) => s.services);
-  const staff = useStore((s) => s.staff).filter((s) => s.active);
+  const salon = useSalon(salonId);
+  const salonsLoaded = useStore((s) => s.salonsLoaded);
+  const { services: allServices, staff: team } = useSalonCatalog(salonId);
   const bookings = useStore((s) => s.bookings);
 
   const chosen = useMemo(() => allServices.filter((s) => (ids ?? '').split(',').includes(s.id)), [allServices, ids]);
@@ -40,7 +40,12 @@ export default function BookingScreen() {
   /** Modification d'un rendez-vous existant (bouton « Modifier » de Mes réservations). */
   const editing = useMemo(() => bookings.find((b) => b.id === editingId), [bookings, editingId]);
   const [step, setStep] = useState(0);
-  const [day, setDay] = useState(editing?.date ?? dayjs().format('YYYY-MM-DD'));
+  const days = useMemo(() => Array.from({ length: DAYS }, (_, i) => dayjs().add(i, 'day').format('YYYY-MM-DD')), []);
+  /** Jour fermé : horaires du salon, fermeture exceptionnelle (congés, jours fériés). */
+  const closed = (d: string) => !salon || !hoursOn(salon, d);
+  const [picked, setPicked] = useState<string | null>(editing?.date ?? null);
+  // par défaut : aujourd'hui, ou le premier jour d'ouverture
+  const day = picked ?? days.find((d) => !closed(d)) ?? days[0];
   const [time, setTime] = useState<string | null>(editing?.time ?? null);
   const [staffId, setStaffId] = useState<string | null>(editing?.staffId ?? null);
   const [pay, setPay] = useState<'onsite' | 'card'>(editing?.pay ?? 'onsite');
@@ -49,9 +54,11 @@ export default function BookingScreen() {
   const [phone, setPhone] = useState(editing?.phone ?? '');
   const [errors, setErrors] = useState<{ name?: string; phone?: string }>({});
   const [saving, setSaving] = useState(false);
-  const { slots } = useSalonDaySlots(salon.id, day);
-
-  const days = useMemo(() => Array.from({ length: DAYS }, (_, i) => dayjs().add(i, 'day')), []);
+  const { slots } = useSalonDaySlots(salonId, day);
+  /** Équipe présente ce jour-là (active et pas en absence). */
+  const staff = team.filter((m) => worksOn(m, day));
+  const hours = salon ? hoursOn(salon, day) : null;
+  const daySlots = salon ? slotsOn(salon, day) : [];
 
   /**
    * Coiffeur·ses encore libres à cette heure (le/la choisi·e, ou toute l'équipe si « peu importe »).
@@ -65,17 +72,19 @@ export default function BookingScreen() {
   /** créneau indisponible : passé, finirait après la fermeture, ou aucun·e coiffeur·se libre sur toute la durée */
   const taken = (slot: string) => {
     if (day === dayjs().format('YYYY-MM-DD') && slot <= dayjs().format('HH:mm')) return true;
-    if (!fitsBeforeClosing(slot, duration)) return true;
+    if (!hours || !fitsBeforeClosing(slot, duration, hours.close)) return true;
     return freeStaff(slot).length === 0;
   };
-  const free = SLOTS.filter((s) => !taken(s));
-  const morning = SLOTS.filter((s) => s < '12:00');
-  const afternoon = SLOTS.filter((s) => s >= '12:00');
+  const free = daySlots.filter((s) => !taken(s));
+  const morning = daySlots.filter((s) => s < '12:00');
+  const afternoon = daySlots.filter((s) => s >= '12:00');
 
   // si le créneau choisi devient indisponible (changement de jour / coiffeur), on le désélectionne
   const pickDay = (d: string) => {
-    setDay(d);
+    setPicked(d);
     setTime(null);
+    // le/la coiffeur·se choisi·e est absent·e ce jour-là : retour à « peu importe »
+    if (staffId && !team.some((m) => m.id === staffId && worksOn(m, d))) setStaffId(null);
   };
   const pickStaff = (id: string | null) => {
     setStaffId(id);
@@ -90,7 +99,7 @@ export default function BookingScreen() {
   };
 
   const confirm = async () => {
-    if (!time || saving) return;
+    if (!time || saving || !salon) return;
     // le salon doit pouvoir joindre le client (téléphone + nom)
     const e = {
       name: name.trim().length >= 2 ? undefined : t('book.needName'),
@@ -145,6 +154,15 @@ export default function BookingScreen() {
     }
   };
 
+  if (!salon) {
+    return (
+      <View style={{ flex: 1, paddingTop: insets.top }}>
+        <Header title={t('book.title')} />
+        {salonsLoaded ? <Empty icon="map-pin" title={t('salon.notFound')} text={t('salon.notFoundText')} /> : null}
+      </View>
+    );
+  }
+
   const when = `${dayjs(day).format('dddd D MMMM')} · ${time ? `${fmtTime(time, lang)} – ${fmtTime(endTime(time, duration), lang)}` : ''}`;
 
   return (
@@ -157,17 +175,31 @@ export default function BookingScreen() {
           <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 140 }} showsVerticalScrollIndicator={false}>
             <Text variant="title">{t('book.pickDate')}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20, marginTop: 14 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 10 }}>
-              {days.map((d) => {
-                const key = d.format('YYYY-MM-DD');
+              {days.map((key) => {
+                const d = dayjs(key);
                 const on = key === day;
+                const off = closed(key);
                 return (
-                  <Pressable key={key} onPress={() => pickDay(key)} accessibilityRole="button" accessibilityState={{ selected: on }} style={[styles.day, on && { backgroundColor: colors.accent, borderColor: colors.accent }]}>
+                  <Pressable
+                    key={key}
+                    disabled={off}
+                    onPress={() => pickDay(key)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${d.format('dddd D MMMM')}${off ? ` · ${t('salon.closed')}` : ''}`}
+                    accessibilityState={{ selected: on, disabled: off }}
+                    style={[styles.day, off && { opacity: 0.4 }, on && { backgroundColor: colors.accent, borderColor: colors.accent }]}
+                  >
                     <Text variant="caption" color={on ? 'rgba(255,255,255,0.8)' : colors.muted} style={{ fontSize: 10 }}>
                       {d.format('ddd')}
                     </Text>
                     <Text variant="title" color={on ? '#fff' : colors.ink}>
                       {d.format('D')}
                     </Text>
+                    {off ? (
+                      <Text variant="caption" color={colors.muted} style={{ fontSize: 9 }}>
+                        {t('salon.closed')}
+                      </Text>
+                    ) : null}
                   </Pressable>
                 );
               })}
@@ -188,7 +220,7 @@ export default function BookingScreen() {
             </Text>
             {free.length === 0 ? (
               <Text color={colors.muted} style={{ marginTop: 14 }}>
-                {t('book.noSlots')}
+                {hours ? t('book.noSlots') : t('book.closedDay')}
               </Text>
             ) : (
               [[t('book.morning'), morning], [t('book.afternoon'), afternoon]].map(([label, slots]) => (

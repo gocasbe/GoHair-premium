@@ -8,9 +8,9 @@ import { useToast } from '@/components/ui/Feedback';
 import { Avatar, Badge, Card } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
 import { STATUS_TONE } from '@/components/BookingCard';
-import { Booking, L, endTime, fmtTime, mapsUrl, reviewUrl, salons } from '@/lib/data';
+import { Booking, L, endTime, fmtTime, mapsUrl, reviewUrl } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
-import { store, useStore } from '@/lib/store';
+import { store, useSalon, useSalonCatalog } from '@/lib/store';
 import { WhatsAppSheet } from '@/components/WhatsAppSheet';
 import { toInternational } from '@/lib/phone';
 import { colors } from '@/lib/theme';
@@ -19,11 +19,10 @@ import { colors } from '@/lib/theme';
 export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }) {
   const { t, lang, money } = useI18n();
   const toast = useToast();
-  const services = useStore((s) => s.services);
-  const staff = useStore((s) => s.staff);
+  const { services, staff } = useSalonCatalog(b.salonId);
   const names = b.serviceIds.map((id) => services.find((s) => s.id === id)).filter(Boolean).map((s) => L(s!.name, lang)).join(' · ');
   const who = staff.find((s) => s.id === b.staffId)?.name.split(' ')[0] ?? t('admin.anyone');
-  const salon = salons.find((s) => s.id === b.salonId);
+  const salon = useSalon(b.salonId);
   const salonName = salon?.name ?? b.salonId;
   const customer = b.customer.split(' ').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
 
