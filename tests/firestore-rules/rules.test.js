@@ -131,9 +131,11 @@ describe('Confidentialité', () => {
     await assertSucceeds(getDocs(query(collection(as('alice'), 'bookings'), where('userId', '==', 'alice'))));
   });
 
-  it('le gérant lit toutes les réservations', async () => {
+  it('le gérant lit toutes les réservations, avec nom et téléphone', async () => {
     await seedAlice();
-    await assertSucceeds(getDocs(query(collection(as('boss'), 'bookings'), where('date', '>=', DAY))));
+    const snap = await assertSucceeds(getDocs(query(collection(as('boss'), 'bookings'), where('date', '>=', DAY))));
+    const b1 = snap.docs.find((d) => d.id === 'b1').data();
+    if (b1.name !== 'Camille Martin' || b1.phone !== '+32 470 12 34 56') throw new Error('nom ou téléphone manquant');
   });
 
   it('les créneaux pris sont lisibles par les clients connectés seulement', async () => {
