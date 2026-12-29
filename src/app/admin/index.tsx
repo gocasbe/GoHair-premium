@@ -2,6 +2,7 @@ import dayjs from 'dayjs';
 import React, { useMemo } from 'react';
 import { ScrollView, View } from 'react-native';
 import { AdminBooking } from '@/components/AdminBooking';
+import { InstallBanner } from '@/components/InstallBanner';
 import { AdminTop } from '@/components/AdminTop';
 import { SalonFilter, useSalonFilter } from '@/components/SalonFilter';
 import { BarChart, Kpi } from '@/components/ui/Charts';
@@ -46,6 +47,10 @@ export default function Dashboard() {
       <AdminTop title={t('admin.dashboard')} subtitle={`${t('admin.hello', { name: name.charAt(0).toUpperCase() + name.slice(1) })} — ${t('admin.sub')}`} />
       <SalonFilter />
       <View style={{ paddingHorizontal: 20 }}>
+        {/* gérants : l'app sur le téléphone pour traiter les demandes au salon (masquée une fois installée) */}
+        <View style={{ marginTop: 14 }}>
+          <InstallBanner />
+        </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 14 }}>
           <Kpi icon="calendar" label={t('admin.today')} value={String(stats.todayCount)} hint={t('admin.todayHint', { n: stats.pending.filter((b) => b.date === dayjs().format('YYYY-MM-DD')).length })} />
           <Kpi icon="trending-up" label={t('admin.revenue')} value={money(stats.total7)} tone="gold" />
