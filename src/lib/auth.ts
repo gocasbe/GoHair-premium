@@ -33,6 +33,20 @@ async function fetchRole(uid: string): Promise<{ role: Role; salonId: string | n
   }
 }
 
+/**
+ * Crée le profil Firestore s'il manque (inscription interrompue, ancien bug de casse de l'e-mail) :
+ * sans lui, le super-admin ne retrouve pas le compte pour le nommer gérant. Ne bloque jamais la connexion.
+ */
+async function ensureProfile(user: User): Promise<void> {
+  try {
+    const ref = doc(db, 'users', user.uid);
+    if ((await getDoc(ref)).exists() || !user.email) return;
+    await setDoc(ref, { email: user.email, role: 'client', createdAt: new Date().toISOString() });
+  } catch (e) {
+    console.warn('Unable to create user profile:', e);
+  }
+}
+
 /** Clé de traduction lisible pour une erreur Firebase Auth. */
 export function authErrorKey(error: unknown, fallback: string): string {
   const code = (error as { code?: string })?.code ?? '';
@@ -47,9 +61,24 @@ export function authErrorKey(error: unknown, fallback: string): string {
     case 'auth/network-request-failed': return 'auth.err.network';
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request': return 'auth.err.popupClosed';
+    case 'auth/user-disabled': return 'auth.err.disabled';
     default: return fallback;
   }
 }
+
+/**
+ * Message d'erreur affiché à l'utilisateur. Pour une erreur non prévue, le code est ajouté
+ * entre parenthèses (ex. « Erreur de connexion (permission-denied) ») : sans lui, impossible
+ * de diagnostiquer un échec signalé par un client.
+ */
+export function authErrorText(t: (key: string) => string, error: unknown, fallback: string): string {
+  const key = authErrorKey(error, fallback);
+  const code = (error as { code?: string })?.code;
+  return key === fallback && code ? `${t(key)} (${code})` : t(key);
+}
+
+/** Firebase compare les e-mails sans tenir compte de la casse et les enregistre en minuscules. */
+const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
 export interface AuthUser {
   uid: string;
@@ -66,12 +95,13 @@ export interface AuthUser {
  * Le rôle est toujours 'client' par défaut (les admins sont créés manuellement)
  */
 export async function registerWithEmail(email: string, password: string, name?: string): Promise<AuthUser> {
-  const userCredential: UserCredential = await createUserWithEmailAndPassword(auth, email, password);
+  const userCredential: UserCredential = await createUserWithEmailAndPassword(auth, normalizeEmail(email), password);
 
-  // Sauvegarder le profil dans Firestore (rôle toujours 'client')
+  // Sauvegarder le profil dans Firestore (rôle toujours 'client'). L'e-mail doit être celui du
+  // jeton (en minuscules) : les règles le vérifient, une majuscule faisait échouer l'inscription.
   const role: Role = 'client';
   await setDoc(doc(db, 'users', userCredential.user.uid), {
-    email,
+    email: userCredential.user.email ?? normalizeEmail(email),
     ...(name ? { name } : {}),
     role,
     createdAt: new Date().toISOString()
@@ -93,8 +123,9 @@ export async function registerWithEmail(email: string, password: string, name?: 
  * Connecter un utilisateur avec email/mot de passe
  */
 export async function signInWithEmail(email: string, password: string): Promise<AuthUser> {
-  const userCredential: UserCredential = await signInWithEmailAndPassword(auth, email, password);
-  
+  const userCredential: UserCredential = await signInWithEmailAndPassword(auth, normalizeEmail(email), password);
+
+  await ensureProfile(userCredential.user);
   const { role, salonId } = await fetchRole(userCredential.user.uid);
   
   return {

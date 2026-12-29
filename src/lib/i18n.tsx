@@ -43,6 +43,11 @@ export function I18nProvider({ dict, children }: { dict: Dict; children: React.R
       .catch(() => {});
   }, []);
 
+  // Web : la langue de la page suit celle de l'app (évite que le navigateur propose de la traduire)
+  useEffect(() => {
+    if (typeof document !== 'undefined') document.documentElement.lang = lang;
+  }, [lang]);
+
   // dayjs est global : on aligne sa locale avant chaque rendu
   dayjs.locale(lang);
 

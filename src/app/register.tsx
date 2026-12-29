@@ -9,7 +9,7 @@ import { Header, Input } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
 import { useI18n } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
-import { authErrorKey, googleSignInAvailable, registerWithEmail, signInWithGoogle } from '@/lib/auth';
+import { authErrorText, googleSignInAvailable, registerWithEmail, signInWithGoogle } from '@/lib/auth';
 import { colors } from '@/lib/theme';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -43,7 +43,7 @@ export default function Register() {
       toast(t('auth.verifyEmailSent'), 'success');
       router.replace('/home');
     } catch (error) {
-      toast(t(authErrorKey(error, 'auth.registerError')), 'error');
+      toast(authErrorText(t, error, 'auth.registerError'), 'error');
     } finally {
       setBusy(false);
     }
@@ -56,7 +56,7 @@ export default function Register() {
       await signIn(user);
       router.replace('/home');
     } catch (error) {
-      toast(t(authErrorKey(error, 'auth.googleError')), 'error');
+      toast(authErrorText(t, error, 'auth.googleError'), 'error');
     } finally {
       setGoogleBusy(false);
     }

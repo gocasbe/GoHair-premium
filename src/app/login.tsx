@@ -9,7 +9,7 @@ import { Header, Input } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
 import { useI18n } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
-import { authErrorKey, googleSignInAvailable, resetPassword, signInWithEmail, signInWithGoogle } from '@/lib/auth';
+import { authErrorText, googleSignInAvailable, resetPassword, signInWithEmail, signInWithGoogle } from '@/lib/auth';
 import { colors } from '@/lib/theme';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -42,7 +42,7 @@ export default function Login() {
       
       router.replace(user.role !== 'client' ? '/admin' : '/home');
     } catch (error) {
-      toast(t(authErrorKey(error, 'auth.loginError')), 'error');
+      toast(authErrorText(t, error, 'auth.loginError'), 'error');
     } finally {
       setBusy(false);
     }
@@ -55,7 +55,7 @@ export default function Login() {
       await signIn(user);
       router.replace(user.role !== 'client' ? '/admin' : '/home');
     } catch (error) {
-      toast(t(authErrorKey(error, 'auth.googleError')), 'error');
+      toast(authErrorText(t, error, 'auth.googleError'), 'error');
     } finally {
       setGoogleBusy(false);
     }
@@ -71,7 +71,7 @@ export default function Login() {
       await resetPassword(mail);
       toast(t('auth.resetSent'), 'success');
     } catch (error) {
-      toast(t(authErrorKey(error, 'auth.resendError')), 'error');
+      toast(authErrorText(t, error, 'auth.resendError'), 'error');
     }
   };
 
