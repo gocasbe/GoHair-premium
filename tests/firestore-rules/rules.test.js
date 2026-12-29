@@ -308,6 +308,70 @@ describe('Déplacement', () => {
   });
 });
 
+describe('Proposition d’un autre créneau par le salon', () => {
+  const FROM = { date: DAY, time: '10:00', staffId: 'e1' };
+  /** Le gérant (ou super-admin) déplace b1 à 14:00 avec e2, réserve le nouveau créneau et libère l'ancien. */
+  const propose = (db) => {
+    const next = booking('alice', { time: '14:00', staffId: 'e2' });
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'bookings/b1'), { time: '14:00', staffId: 'e2', status: 'pending', proposedFrom: FROM });
+    locks(next, 'b1').forEach((l) => batch.set(doc(db, 'slots', slotId(l)), l));
+    locks(booking('alice'), 'b1').forEach((l) => batch.delete(doc(db, 'slots', slotId(l))));
+    return batch.commit();
+  };
+  const seedProposed = async () => {
+    await seedAlice();
+    await env.withSecurityRulesDisabled((ctx) => propose(ctx.firestore()));
+  };
+
+  it('le gérant du salon et le super-admin proposent un autre créneau', async () => {
+    await seedAlice();
+    await assertSucceeds(propose(as('boss')));
+    await seedAlice();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      for (const l of locks(booking('alice', { time: '14:00', staffId: 'e2' }), 'b1')) await deleteDoc(doc(ctx.firestore(), 'slots', slotId(l)));
+      await setDoc(doc(ctx.firestore(), 'bookings/b1'), booking('alice'));
+    });
+    await assertSucceeds(propose(as('gocas')));
+  });
+
+  it("le gérant d'un autre salon ne peut rien proposer", async () => {
+    await seedAlice();
+    await assertFails(propose(as('rival')));
+  });
+
+  it('le client accepte : le rendez-vous est confirmé', async () => {
+    await seedProposed();
+    await assertSucceeds(updateDoc(doc(as('alice'), 'bookings/b1'), { status: 'confirmed', proposedFrom: deleteField() }));
+  });
+
+  it('le client refuse : le rendez-vous est annulé et le créneau libéré', async () => {
+    await seedProposed();
+    const db = as('alice');
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'bookings/b1'), { status: 'canceled' });
+    locks(booking('alice', { time: '14:00', staffId: 'e2' }), 'b1').forEach((l) => batch.delete(doc(db, 'slots', slotId(l))));
+    await assertSucceeds(batch.commit());
+  });
+
+  it("le client ne peut pas profiter de l'acceptation pour changer autre chose", async () => {
+    await seedProposed();
+    await assertFails(updateDoc(doc(as('alice'), 'bookings/b1'), { status: 'confirmed', proposedFrom: deleteField(), total: 1 }));
+    await assertFails(updateDoc(doc(as('alice'), 'bookings/b1'), { status: 'confirmed' }));
+  });
+
+  it("un autre client ne peut pas accepter à sa place", async () => {
+    await seedProposed();
+    await assertFails(updateDoc(doc(as('bob'), 'bookings/b1'), { status: 'confirmed', proposedFrom: deleteField() }));
+  });
+
+  it('le client ne peut pas se créer une fausse proposition', async () => {
+    await seedAlice();
+    await assertFails(updateDoc(doc(as('alice'), 'bookings/b1'), { proposedFrom: FROM }));
+    await assertFails(book(as('carla'), 'b9', booking('carla', { time: '16:00', proposedFrom: FROM })));
+  });
+});
+
 describe('Horaires, fermetures et absences', () => {
   it('refuse un jour de fermeture hebdomadaire (dimanche)', async () => {
     await assertFails(book(as('alice'), 'b1', booking('alice', { date: SUNDAY })));

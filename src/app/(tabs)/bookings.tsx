@@ -8,13 +8,14 @@ import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Feedback';
 import { Chip, Empty } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
+import { fmtTime } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
 import { store, useStore } from '@/lib/store';
 import { colors } from '@/lib/theme';
 
 /** Réservations du client : à venir / passées, annulation et « réserver à nouveau ». */
 export default function Bookings() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const toast = useToast();
@@ -29,6 +30,11 @@ export default function Bookings() {
 
   /** Le client peut annuler ou modifier tant que le rendez-vous n'a pas commencé. */
   const canCancel = (date: string, time: string) => dayjs(`${date}T${time}`).isAfter(dayjs());
+  const answer = (id: string, accept: boolean) =>
+    store
+      .answerProposal(id, accept)
+      .then(() => toast(t(accept ? 'propose.accepted' : 'propose.declined'), 'success'))
+      .catch(() => toast(t('admin.saveError'), 'error'));
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingTop: insets.top + 16, paddingBottom: 32 }}>
@@ -46,7 +52,22 @@ export default function Bookings() {
             booking={b}
             footer={
               tab === 'upcoming' ? (
-                canCancel(b.date, b.time) ? (
+                b.proposedFrom && b.status === 'pending' && canCancel(b.date, b.time) ? (
+                  // le salon propose ce nouveau créneau : le client accepte ou refuse
+                  <View style={{ flex: 1, gap: 10 }}>
+                    <Text variant="small" weight="semibold" color={colors.ink}>
+                      {t('propose.forClient', {
+                        date: dayjs(b.date).format('dddd D MMMM'),
+                        time: fmtTime(b.time, lang),
+                        from: `${dayjs(b.proposedFrom.date).format('dddd D MMMM')} · ${fmtTime(b.proposedFrom.time, lang)}`,
+                      })}
+                    </Text>
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
+                      <Button title={t('propose.decline')} variant="danger" style={{ flex: 1, height: 42 }} onPress={() => answer(b.id, false)} />
+                      <Button title={t('propose.accept')} icon="check" style={{ flex: 1, height: 42 }} onPress={() => answer(b.id, true)} />
+                    </View>
+                  </View>
+                ) : canCancel(b.date, b.time) ? (
                   <View style={{ flex: 1, gap: 8 }}>
                     <Button
                       title={t('bookings.modify')}

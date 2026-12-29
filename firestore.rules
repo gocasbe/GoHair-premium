@@ -245,7 +245,8 @@ service cloud.firestore {
         && lockedFor(request.resource.data);
 
       // Le client peut, tant que le rendez-vous est actif : l'annuler (en libérant le créneau),
-      // ou le déplacer / modifier (nouveau créneau verrouillé, ancien libéré, prix recontrôlé).
+      // le déplacer / modifier (nouveau créneau verrouillé, ancien libéré, prix recontrôlé),
+      // ou accepter le créneau que le salon lui propose (proposedFrom).
       // Le gérant du salon gère tous les statuts (sans pouvoir déplacer la réservation vers un autre salon).
       allow update: if (signedIn()
             && resource.data.userId == request.auth.uid
@@ -262,6 +263,12 @@ service cloud.firestore {
                 && (slotKey(request.resource.data) == slotKey(resource.data)
                     || released(resource.data)
                     || covers(request.resource.data, resource.data)))
+              // Accepter le créneau proposé par le salon : seul passage client vers « confirmé ».
+              || (resource.data.status == 'pending'
+                && ('proposedFrom' in resource.data)
+                && request.resource.data.status == 'confirmed'
+                && !('proposedFrom' in request.resource.data)
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'proposedFrom']))
             ))
         || (isManagerOf(resource.data.salonId) && request.resource.data.salonId == resource.data.salonId);
 

@@ -138,3 +138,22 @@ export async function sendPush(kind: keyof PushPrefs, title: string, body: strin
   if (!res.ok) return null;
   return res.json();
 }
+
+/**
+ * Prévient le client d'une réservation (confirmée, refusée, autre créneau proposé), dans la langue de son app.
+ * Sans effet si le client n'a pas activé les notifications ; un échec d'envoi ne bloque jamais l'action du salon.
+ */
+export async function notifyBookingClient(bookingId: string, variants: Record<'fr' | 'en', PushText>): Promise<void> {
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    const base = API || (isWeb ? '' : null);
+    if (!token || base === null) return;
+    await fetch(`${base}/api/notify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ kind: 'booking', bookingId, url: '/bookings', ...variants.fr, variants }),
+    });
+  } catch (e) {
+    console.warn('notifyBookingClient failed:', e);
+  }
+}

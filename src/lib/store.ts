@@ -23,6 +23,8 @@ import {
   setBookingStatus,
   subscribeToSalonDaySlots,
   moveBooking,
+  proposeBooking,
+  answerProposal,
   subscribeToServices,
   subscribeToStaff,
   subscribeToUserBookings,
@@ -228,6 +230,10 @@ export const store = {
   setBookingStatus: (id: string, status: BookingStatus) => setBookingStatus(id, status),
   /** Déplacer ou modifier un rendez-vous existant (client, tant qu'il n'a pas commencé). */
   editBooking: (id: string, patch: Partial<Omit<Booking, 'id' | 'mine' | 'userId' | 'staffId' | 'status'>>, staffIds: string[]) => moveBooking(id, patch, staffIds),
+  /** Gérant / super-admin : propose un autre créneau, que le client doit accepter. */
+  proposeBooking,
+  /** Client : accepte (confirmé) ou refuse (annulé) le créneau proposé par le salon. */
+  answerProposal,
   toggleFavorite: async (id: string) => {
     const updated = state.favorites.includes(id) ? state.favorites.filter((f) => f !== id) : [...state.favorites, id];
     commit({ favorites: updated });

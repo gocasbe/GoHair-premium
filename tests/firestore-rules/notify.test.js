@@ -145,6 +145,24 @@ describe('POST /api/notify', () => {
     assert.equal((await call(adminToken, { kind: 'availability', title: 'a', body: 'b', salonId: 'atelier-capillaire' })).status, 403);
   });
 
+  it('message de réservation : au seul client concerné, par le gérant de ce salon ou le super-admin', async () => {
+    expoSent.length = 0;
+    received.length = 0;
+    // « other » (appareil Expo, en anglais) a une demande chez Studio Lumière
+    const other = (await db.collection('pushTokens').doc('expo_other').get()).get('userId');
+    await db.doc('bookings/n3').set({ salonId: 'studio-lumiere', userId: other, date: '2030-01-16', time: '11:00', status: 'pending' });
+    const msg = { kind: 'booking', title: 'Nouveau créneau proposé', body: 'Jeudi 14 h', url: '/bookings', variants: { en: { title: 'New time proposed', body: 'Thursday 2 pm' } } };
+    const out = await (await call(adminToken, { ...msg, bookingId: 'n3' })).json();
+    assert.equal(out.recipients, 1);
+    assert.deepEqual(expoSent.map((m) => [m.to, m.title]), [['ExponentPushToken[other]', 'New time proposed']]);
+    assert.equal(received.length, 0);
+    assert.equal((await call(adminToken, { ...msg, bookingId: 'n2' })).status, 403);
+    assert.equal((await call(adminToken, { ...msg, bookingId: 'nope' })).status, 404);
+    assert.equal((await call(clientToken, { ...msg, bookingId: 'n3' })).status, 403);
+    assert.equal((await (await call(superToken, { ...msg, bookingId: 'n2' })).json()).recipients, 1);
+    await db.doc('bookings/n3').delete();
+  });
+
   it('le super-admin vise un salon ou tous les clients, chacun dans sa langue', async () => {
     expoSent.length = 0;
     received.length = 0;

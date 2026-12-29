@@ -9,7 +9,10 @@ import { Avatar, Badge, Card } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
 import { STATUS_TONE } from '@/components/BookingCard';
 import { Booking, L, endTime, fmtTime, mapsUrl, reviewUrl } from '@/lib/data';
-import { useI18n } from '@/lib/i18n';
+import { translate, useI18n } from '@/lib/i18n';
+import { notifyBookingClient } from '@/lib/push';
+import { dict } from '@/lib/translations';
+import { ProposeSheet } from '@/components/ProposeSheet';
 import { store, useSalon, useSalonCatalog } from '@/lib/store';
 import { WhatsAppSheet } from '@/components/WhatsAppSheet';
 import { toInternational } from '@/lib/phone';
@@ -30,12 +33,32 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
   const whatsapp = !!b.phone && !!toInternational(b.phone);
   const [waOpen, setWaOpen] = useState(false);
 
+  const [proposeOpen, setProposeOpen] = useState(false);
+
+  /** Prévient le client (dans la langue de son app) ; sans effet s'il n'a pas activé les notifications. */
+  const tell = (kind: 'confirmed' | 'refused' | 'proposed', slot = { date: b.date, time: b.time }) => {
+    const text = (l: 'fr' | 'en') => {
+      const vars = { salon: salonName, date: dayjs(slot.date).locale(l).format('dddd D MMMM'), time: fmtTime(slot.time, l) };
+      return { title: translate(dict, l, `push.booking.${kind}.title`, vars), body: translate(dict, l, `push.booking.${kind}.body`, vars) };
+    };
+    notifyBookingClient(b.id, { fr: text('fr'), en: text('en') });
+  };
+
   const set = (status: Booking['status'], msg: string) => {
     store
       .setBookingStatus(b.id, status)
-      .then(() => toast(msg, 'success'))
+      .then(() => {
+        toast(msg, 'success');
+        if (status === 'confirmed') tell('confirmed');
+        if (status === 'canceled') tell('refused');
+      })
       .catch(() => toast(t('admin.saveError'), 'error'));
   };
+  const proposed = !!b.proposedFrom && b.status === 'pending';
+  const upcoming = dayjs(`${b.date}T${b.time}`).isAfter(dayjs());
+  const proposeButton = upcoming ? (
+    <Button title={t('propose.action')} variant="secondary" style={{ flex: 1, height: 42 }} onPress={() => setProposeOpen(true)} />
+  ) : null;
 
   return (
     <Card style={{ marginBottom: 12 }}>
@@ -81,17 +104,43 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
         </View>
         <View style={{ alignItems: 'flex-end', gap: 8 }}>
           <Text variant="heading">{money(b.total)}</Text>
-          <Badge label={t(`status.${b.status}`)} tone={STATUS_TONE[b.status]} />
+          <Badge label={t(proposed ? 'status.proposed' : `status.${b.status}`)} tone={proposed ? 'warning' : STATUS_TONE[b.status]} />
         </View>
       </View>
+      {proposed && b.proposedFrom ? (
+        <Text variant="small" color={colors.muted} style={{ marginTop: 10 }}>
+          {t('propose.waiting', { date: dayjs(b.proposedFrom.date).format('ddd D MMM'), time: fmtTime(b.proposedFrom.time, lang) })}
+        </Text>
+      ) : null}
       {waOpen && b.phone ? <WhatsAppSheet booking={b} customer={customer} salon={salonName} maps={salon ? mapsUrl(salon) : null} review={salon ? reviewUrl(salon) : null} phone={b.phone} onClose={() => setWaOpen(false)} /> : null}
-      {b.status === 'pending' ? (
+      {proposeOpen ? (
+        <ProposeSheet
+          booking={b}
+          onClose={() => setProposeOpen(false)}
+          onSent={(slot) => {
+            setProposeOpen(false);
+            toast(t('propose.sent'), 'success');
+            tell('proposed', slot);
+          }}
+        />
+      ) : null}
+      {proposed ? (
+        // le client doit répondre : le salon peut encore annuler ou proposer un autre créneau
         <View style={styles.actions}>
           <Button title={t('admin.refuse')} variant="danger" style={{ flex: 1, height: 42 }} onPress={() => set('canceled', t('admin.refused'))} />
-          <Button title={t('admin.confirm')} style={{ flex: 1, height: 42 }} onPress={() => set('confirmed', t('admin.confirmed'))} />
+          {proposeButton}
+        </View>
+      ) : b.status === 'pending' ? (
+        <View style={{ gap: 10, marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: colors.line }}>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Button title={t('admin.refuse')} variant="danger" style={{ flex: 1, height: 42 }} onPress={() => set('canceled', t('admin.refused'))} />
+            <Button title={t('admin.confirm')} style={{ flex: 1, height: 42 }} onPress={() => set('confirmed', t('admin.confirmed'))} />
+          </View>
+          {proposeButton ? <View style={{ flexDirection: 'row' }}>{proposeButton}</View> : null}
         </View>
       ) : b.status === 'confirmed' ? (
         <View style={styles.actions}>
+          {proposeButton}
           <Button title={t('admin.done')} variant="secondary" icon="check" style={{ flex: 1, height: 42 }} onPress={() => set('done', t('status.done'))} />
         </View>
       ) : null}

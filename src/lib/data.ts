@@ -63,6 +63,11 @@ export type Booking = {
   date: string; // AAAA-MM-JJ
   time: string; // HH:mm
   status: BookingStatus;
+  /**
+   * Le salon a déplacé le rendez-vous (date/heure/coiffeur·se actuels) et attend l'accord du client.
+   * Contient le créneau demandé à l'origine. Le client accepte (→ confirmé) ou refuse (→ annulé).
+   */
+  proposedFrom?: { date: string; time: string; staffId: string | null };
   total: number;
   pay: 'onsite' | 'card';
   /** Nom donné à la réservation (le salon peut rappeler le client) */

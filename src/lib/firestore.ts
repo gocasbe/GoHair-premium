@@ -75,7 +75,12 @@ export async function createBooking(booking: Omit<StoredBooking, 'id' | 'staffId
  * Déplacement / modification par le client : prend les nouveaux verrous, libère ceux qui ne servent plus.
  * Les réservations créées avant les verrous (staffId absent) sont gérées : rien à libérer.
  */
-export async function moveBooking(id: string, patch: Omit<Partial<StoredBooking>, 'id' | 'staffId'>, staffIds: string[]): Promise<void> {
+export async function moveBooking(
+  id: string,
+  patch: Omit<Partial<StoredBooking>, 'id' | 'staffId'>,
+  staffIds: string[],
+  extra?: (before: StoredBooking) => DocumentData,
+): Promise<void> {
   const ref = doc(db, BOOKINGS, id);
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
@@ -95,12 +100,26 @@ export async function moveBooking(id: string, patch: Omit<Partial<StoredBooking>
       owned.forEach((k) => {
         if (!keep.has(k)) tx.delete(slotRef(k));
       });
-      tx.update(ref, clean({ ...patch, staffId }));
+      tx.update(ref, clean({ ...patch, staffId, ...(extra ? extra(before) : {}) }));
       return;
     }
     throw new SlotTakenError();
   });
 }
+
+/**
+ * Le salon propose un autre créneau : la réservation est déplacée tout de suite (le nouveau créneau
+ * est réservé, personne ne peut le prendre) et repasse « en attente » de l'accord du client.
+ * `proposedFrom` garde le créneau demandé à l'origine (le premier, si plusieurs propositions se suivent).
+ */
+export const proposeBooking = (id: string, slot: { date: string; time: string }, staffId: string) =>
+  moveBooking(id, { ...slot, status: 'pending' }, [staffId], (before) => ({
+    proposedFrom: before.proposedFrom ?? { date: before.date, time: before.time, staffId: before.staffId ?? null },
+  }));
+
+/** Réponse du client : il accepte (rendez-vous confirmé) ou refuse (rendez-vous annulé, créneau libéré). */
+export const answerProposal = (id: string, accept: boolean) =>
+  accept ? updateDoc(doc(db, BOOKINGS, id), { status: 'confirmed', proposedFrom: deleteField() }) : setBookingStatus(id, 'canceled');
 
 /** Changement de statut (client : annulation ; gérant : tous). Une annulation libère tous les créneaux. */
 export async function setBookingStatus(id: string, status: BookingStatus): Promise<void> {

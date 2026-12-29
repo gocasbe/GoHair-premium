@@ -41,7 +41,11 @@ export function BookingCard({ booking, footer }: { booking: Booking; footer?: Re
         </View>
         <View style={{ alignItems: 'flex-end', gap: 8 }}>
           <Text variant="heading">{money(booking.total)}</Text>
-          <Badge label={t(`status.${booking.status}`)} tone={STATUS_TONE[booking.status]} />
+          {booking.proposedFrom && booking.status === 'pending' ? (
+            <Badge label={t('status.proposed')} tone="warning" />
+          ) : (
+            <Badge label={t(`status.${booking.status}`)} tone={STATUS_TONE[booking.status]} />
+          )}
         </View>
       </View>
       {footer ? <View style={styles.footer}>{footer}</View> : null}
