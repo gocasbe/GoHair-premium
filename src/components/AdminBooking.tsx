@@ -44,7 +44,13 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
     notifyBookingClient(b.id, { fr: text('fr'), en: text('en') });
   };
 
+  /** Action en cours : le bouton tourne, les autres sont bloqués (pas de double clic). */
+  const [busy, setBusy] = useState<Booking['status'] | null>(null);
   const set = (status: Booking['status'], msg: string) => {
+    if (busy) return;
+    setBusy(status);
+    // réseau bloqué : on ne laisse jamais le bouton tourner sans rien dire
+    const slow = setTimeout(() => toast(t('admin.slow'), 'error'), 12000);
     store
       .setBookingStatus(b.id, status)
       .then(() => {
@@ -52,7 +58,14 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
         if (status === 'confirmed') tell('confirmed');
         if (status === 'canceled') tell('refused');
       })
-      .catch(() => toast(t('admin.saveError'), 'error'));
+      .catch((e: { code?: string; message?: string }) => {
+        console.error('[admin] setBookingStatus failed:', e);
+        toast(`${t('admin.saveError')} (${e?.code ?? e?.message ?? 'unknown'})`, 'error');
+      })
+      .finally(() => {
+        clearTimeout(slow);
+        setBusy(null);
+      });
   };
   const proposed = !!b.proposedFrom && b.status === 'pending';
   const upcoming = dayjs(`${b.date}T${b.time}`).isAfter(dayjs());
@@ -127,21 +140,21 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
       {proposed ? (
         // le client doit répondre : le salon peut encore annuler ou proposer un autre créneau
         <View style={styles.actions}>
-          <Button title={t('admin.refuse')} variant="danger" style={{ flex: 1, height: 42 }} onPress={() => set('canceled', t('admin.refused'))} />
+          <Button title={t('admin.refuse')} variant="danger" style={{ flex: 1, height: 42 }} loading={busy === 'canceled'} disabled={!!busy} onPress={() => set('canceled', t('admin.refused'))} />
           {proposeButton}
         </View>
       ) : b.status === 'pending' ? (
         <View style={{ gap: 10, marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: colors.line }}>
           <View style={{ flexDirection: 'row', gap: 10 }}>
-            <Button title={t('admin.refuse')} variant="danger" style={{ flex: 1, height: 42 }} onPress={() => set('canceled', t('admin.refused'))} />
-            <Button title={t('admin.confirm')} style={{ flex: 1, height: 42 }} onPress={() => set('confirmed', t('admin.confirmed'))} />
+            <Button title={t('admin.refuse')} variant="danger" style={{ flex: 1, height: 42 }} loading={busy === 'canceled'} disabled={!!busy} onPress={() => set('canceled', t('admin.refused'))} />
+            <Button title={t('admin.confirm')} style={{ flex: 1, height: 42 }} loading={busy === 'confirmed'} disabled={!!busy} onPress={() => set('confirmed', t('admin.confirmed'))} />
           </View>
           {proposeButton ? <View style={{ flexDirection: 'row' }}>{proposeButton}</View> : null}
         </View>
       ) : b.status === 'confirmed' ? (
         <View style={styles.actions}>
           {proposeButton}
-          <Button title={t('admin.done')} variant="secondary" icon="check" style={{ flex: 1, height: 42 }} onPress={() => set('done', t('status.done'))} />
+          <Button title={t('admin.done')} variant="secondary" icon="check" style={{ flex: 1, height: 42 }} loading={busy === 'done'} disabled={!!busy} onPress={() => set('done', t('status.done'))} />
         </View>
       ) : null}
     </Card>
