@@ -11,6 +11,7 @@ import { Text } from '@/components/ui/Text';
 import { useI18n } from '@/lib/i18n';
 import { img } from '@/lib/images';
 import { colors } from '@/lib/theme';
+import { InstallBanner } from '@/components/InstallBanner';
 
 /** Écran d'accueil : une promesse, trois preuves de réassurance, un seul CTA. */
 export default function Welcome() {
@@ -46,6 +47,9 @@ export default function Welcome() {
         </View>
         <Button title={t('welcome.cta')} size="lg" iconRight="arrow-right" onPress={() => router.push('/register')} style={{ marginTop: 24 }} />
         <Button title={t('welcome.login')} variant="ghost" onPress={() => router.push('/login')} style={{ marginTop: 6 }} />
+        <View style={{ marginTop: 16 }}>
+          <InstallBanner />
+        </View>
       </View>
     </View>
   );
