@@ -46,7 +46,7 @@ export default function Welcome() {
           ))}
         </View>
         <Button title={t('welcome.cta')} size="lg" iconRight="arrow-right" onPress={() => router.push('/register')} style={{ marginTop: 24 }} />
-        <Button title={t('welcome.login')} variant="ghost" onPress={() => router.push('/login')} style={{ marginTop: 6 }} />
+        <Button title={t('welcome.login')} variant="light" onPress={() => router.push('/login')} style={{ marginTop: 12 }} />
         <View style={{ marginTop: 16 }}>
           <InstallBanner />
         </View>

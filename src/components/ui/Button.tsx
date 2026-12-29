@@ -7,7 +7,7 @@ import { Text } from './Text';
 type Props = {
   title: string;
   onPress?: () => void;
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'light';
   size?: 'md' | 'lg';
   icon?: keyof typeof Feather.glyphMap;
   iconRight?: keyof typeof Feather.glyphMap;
@@ -21,6 +21,8 @@ const PALETTE = {
   secondary: { bg: colors.surface, fg: colors.ink, border: colors.line },
   ghost: { bg: 'transparent', fg: colors.accent, border: 'transparent' },
   danger: { bg: colors.dangerSoft, fg: colors.danger, border: colors.dangerSoft },
+  /** Sur photo ou fond sombre : texte blanc, contour discret (lisible partout). */
+  light: { bg: 'rgba(255,255,255,0.12)', fg: '#fff', border: 'rgba(255,255,255,0.55)' },
 } as const;
 
 /** CTA principal : plein et proéminent ; retour tactile par léger enfoncement. */
