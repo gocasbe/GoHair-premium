@@ -174,3 +174,46 @@ describe('POST /api/notify', () => {
     assert.equal(all.recipients, 2);
   });
 });
+
+describe('Rappels planifiés (api/reminders)', () => {
+  const day = (n) => {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date());
+    const d = new Date(`${today}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  };
+
+  it('J-7 à tous les appareils, J-1 au web seulement, une seule fois par créneau', async () => {
+    const { sendReminders } = await import('../../api/reminders.ts');
+    const other = (await db.collection('pushTokens').doc('expo_other').get()).get('userId');
+    const client = (await db.collection('pushTokens').doc('web_ok').get()).get('userId');
+    await db.doc('salons/studio-lumiere').set({ name: 'Studio Lumière' }, { merge: true });
+    await db.doc('bookings/r1').set({ salonId: 'studio-lumiere', userId: other, date: day(7), time: '14:00', status: 'confirmed' });
+    await db.doc('bookings/r2').set({ salonId: 'studio-lumiere', userId: client, date: day(1), time: '10:30', status: 'pending' });
+    await db.doc('bookings/r3').set({ salonId: 'studio-lumiere', userId: other, date: day(1), time: '11:00', status: 'confirmed' });
+    await db.doc('bookings/r4').set({ salonId: 'studio-lumiere', userId: other, date: day(7), time: '09:00', status: 'canceled' });
+    expoSent.length = 0;
+    received.length = 0;
+
+    const first = await sendReminders();
+    // r1 : l'appareil Expo d'« other » (en anglais) ; r3 : rien (apps : rappel local) ; r4 annulé : rien
+    assert.deepEqual(expoSent.map((m) => m.title), ['Your appointment is in one week']);
+    assert.match(expoSent[0].body, /2:00 PM at Studio Lumière/);
+    assert.equal(first.week, 1);
+    // r2 : appareils web du client qui acceptent des notifications (web_ok, web_nopromo)
+    assert.ok(first.day >= 1);
+    assert.equal((await db.doc('bookings/r2').get()).get('reminded.day'), `${day(1)} 10:30`);
+
+    expoSent.length = 0;
+    const again = await sendReminders();
+    assert.deepEqual(again, { week: 0, day: 0 });
+    assert.equal(expoSent.length, 0);
+
+    // déplacé à une autre heure le même jour : rappelé pour le nouveau créneau
+    await db.doc('bookings/r1').update({ time: '16:00' });
+    const moved = await sendReminders();
+    assert.equal(moved.week, 1);
+    await Promise.all(['r1', 'r2', 'r3', 'r4'].map((id) => db.doc(`bookings/${id}`).delete()));
+  });
+});
+
