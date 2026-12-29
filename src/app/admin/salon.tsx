@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { AdminTop } from '@/components/AdminTop';
 import { DayPicker, upcoming } from '@/components/DayPicker';
 import { Photo } from '@/components/Photo';
+import { SalonQr } from '@/components/SalonQr';
 import { PickSalon, SalonFilter, useAdminSalonId } from '@/components/SalonFilter';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Feedback';
@@ -172,6 +173,8 @@ function SalonForm({ salon }: { salon: Salon }) {
         </Card>
 
         <Button title={t('save')} size="lg" icon="check" onPress={save} loading={busy} />
+
+        <SalonQr salonId={salon.id} salonName={salon.name} />
       </View>
     </ScrollView>
   );

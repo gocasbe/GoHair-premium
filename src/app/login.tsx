@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { type Href, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,6 +11,7 @@ import { useI18n } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { authErrorText, googleSignInAvailable, resetPassword, signInWithEmail, signInWithGoogle } from '@/lib/auth';
 import { colors } from '@/lib/theme';
+import { clientHome } from '@/lib/nextSalon';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -40,7 +41,7 @@ export default function Login() {
         toast(t('auth.verifyEmailSent'), 'info');
       }
       
-      router.replace(user.role !== 'client' ? '/admin' : '/home');
+      router.replace(user.role !== 'client' ? '/admin' : ((await clientHome()) as Href));
     } catch (error) {
       toast(authErrorText(t, error, 'auth.loginError'), 'error');
     } finally {
@@ -53,7 +54,7 @@ export default function Login() {
     try {
       const user = await signInWithGoogle();
       await signIn(user);
-      router.replace(user.role !== 'client' ? '/admin' : '/home');
+      router.replace(user.role !== 'client' ? '/admin' : ((await clientHome()) as Href));
     } catch (error) {
       toast(authErrorText(t, error, 'auth.googleError'), 'error');
     } finally {
