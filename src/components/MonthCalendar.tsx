@@ -16,6 +16,7 @@ export function MonthCalendar({
   onSelect,
   countOn,
   closedOn,
+  disabledOn,
   min,
   max,
   labels,
@@ -24,8 +25,11 @@ export function MonthCalendar({
   onMonth: (m: string) => void;
   selected: string;
   onSelect: (day: string) => void;
-  countOn: (day: string) => number;
+  /** Nombre affiché sous le jour (planning) ; absent côté client. */
+  countOn?: (day: string) => number;
   closedOn: (day: string) => boolean;
+  /** Jour non sélectionnable (passé, hors période de réservation). */
+  disabledOn?: (day: string) => boolean;
   min: string;
   max: string;
   labels: { prev: string; next: string };
@@ -70,17 +74,18 @@ export function MonthCalendar({
           const key = d.format('YYYY-MM-DD');
           const inMonth = d.month() === start.month();
           const on = key === selected;
-          const n = inMonth ? countOn(key) : 0;
+          const n = inMonth && countOn ? countOn(key) : 0;
           const closed = inMonth && closedOn(key);
+          const off = !inMonth || !!disabledOn?.(key);
           return (
             <Pressable
               key={key}
-              disabled={!inMonth}
+              disabled={off}
               onPress={() => onSelect(key)}
               accessibilityRole="button"
               accessibilityLabel={d.format('dddd D MMMM')}
-              accessibilityState={{ selected: on }}
-              style={styles.cell}
+              accessibilityState={{ selected: on, disabled: off }}
+              style={[styles.cell, inMonth && off && !on && { opacity: 0.35 }]}
             >
               <View style={[styles.dayBox, key === today && styles.today, on && styles.on, !inMonth && { opacity: 0 }]}>
                 <Text weight={on || key === today ? 'bold' : 'regular'} color={on ? '#fff' : closed ? colors.faint : colors.ink}>

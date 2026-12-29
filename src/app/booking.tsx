@@ -1,8 +1,8 @@
 import { Feather } from '@expo/vector-icons';
 import dayjs from 'dayjs';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
-import { Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Pressable, ScrollView, StyleSheet, View, type ScrollViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Feedback';
@@ -13,9 +13,12 @@ import { useI18n } from '@/lib/i18n';
 import { SlotTakenError } from '@/lib/firestore';
 import { store, useSalon, useSalonCatalog, useSalonDaySlots, useStore } from '@/lib/store';
 import { InstallBanner } from '@/components/InstallBanner';
+import { MonthCalendar } from '@/components/MonthCalendar';
 import { colors, radius, shadow } from '@/lib/theme';
 
-const DAYS = 14;
+/** Réservation possible sur les 3 prochains mois (bandeau des jours ou calendrier du mois). */
+const DAYS = 90;
+const DAY_W = 72; // largeur d'un jour + espace du bandeau
 
 /**
  * Tunnel de réservation en 3 étapes : 1 créneau → 2 récapitulatif & paiement → 3 confirmation.
@@ -80,7 +83,11 @@ export default function BookingScreen() {
   const afternoon = daySlots.filter((s) => s >= '12:00');
 
   // si le créneau choisi devient indisponible (changement de jour / coiffeur), on le désélectionne
+  const [view, setView] = useState<'days' | 'month'>('days');
+  const [month, setMonth] = useState((editing?.date ?? dayjs().format('YYYY-MM-DD')).slice(0, 7));
+  const strip = useRef<ScrollViewInstance>(null);
   const pickDay = (d: string) => {
+    setMonth(d.slice(0, 7));
     setPicked(d);
     setTime(null);
     // le/la coiffeur·se choisi·e est absent·e ce jour-là : retour à « peu importe »
@@ -90,6 +97,13 @@ export default function BookingScreen() {
     setStaffId(id);
     setTime(null);
   };
+
+  // le bandeau suit le jour choisi (depuis le calendrier du mois, ou à l'ouverture en modification)
+  useEffect(() => {
+    if (view !== 'days') return;
+    const i = days.indexOf(day);
+    if (i > 0) strip.current?.scrollTo({ x: Math.max(0, (i - 1) * DAY_W), animated: true });
+  }, [day, view, days]);
 
   const back = () => (step === 0 || step === 2 ? (router.canGoBack() ? router.back() : router.replace('/home')) : setStep(step - 1));
   const next = () => {
@@ -173,8 +187,29 @@ export default function BookingScreen() {
       {step === 0 && (
         <>
           <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 140 }} showsVerticalScrollIndicator={false}>
-            <Text variant="title">{t('book.pickDate')}</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20, marginTop: 14 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text variant="title" style={{ flex: 1 }}>
+                {t('book.pickDate')}
+              </Text>
+              <Chip label={t('planning.week')} selected={view === 'days'} onPress={() => setView('days')} />
+              <Chip label={t('planning.month')} icon="calendar" selected={view === 'month'} onPress={() => setView('month')} />
+            </View>
+            {view === 'month' ? (
+              <View style={{ marginTop: 14 }}>
+                <MonthCalendar
+                  month={month}
+                  onMonth={setMonth}
+                  selected={day}
+                  onSelect={pickDay}
+                  closedOn={closed}
+                  disabledOn={(key) => !days.includes(key) || closed(key)}
+                  min={days[0].slice(0, 7)}
+                  max={days[days.length - 1].slice(0, 7)}
+                  labels={{ prev: t('planning.prev'), next: t('planning.next') }}
+                />
+              </View>
+            ) : (
+            <ScrollView ref={strip} horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20, marginTop: 14 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 10 }}>
               {days.map((key) => {
                 const d = dayjs(key);
                 const on = key === day;
@@ -199,11 +234,16 @@ export default function BookingScreen() {
                       <Text variant="caption" color={colors.muted} style={{ fontSize: 9 }}>
                         {t('salon.closed')}
                       </Text>
+                    ) : d.date() === 1 || key === days[0] ? (
+                      <Text variant="caption" color={on ? 'rgba(255,255,255,0.8)' : colors.accent} style={{ fontSize: 9 }}>
+                        {d.format('MMM')}
+                      </Text>
                     ) : null}
                   </Pressable>
                 );
               })}
             </ScrollView>
+            )}
 
             <Text variant="title" style={{ marginTop: 28 }}>
               {t('book.stylist')}
