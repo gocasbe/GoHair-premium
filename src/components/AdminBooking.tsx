@@ -69,6 +69,7 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
   };
   const proposed = !!b.proposedFrom && b.status === 'pending';
   const upcoming = dayjs(`${b.date}T${b.time}`).isAfter(dayjs());
+  const started = b.date <= dayjs().format('YYYY-MM-DD');
   const proposeButton = upcoming ? (
     <Button title={t('propose.action')} variant="secondary" style={{ flex: 1, height: 42 }} onPress={() => setProposeOpen(true)} />
   ) : null;
@@ -151,10 +152,13 @@ export function AdminBooking({ b, showDate }: { b: Booking; showDate?: boolean }
           </View>
           {proposeButton ? <View style={{ flexDirection: 'row' }}>{proposeButton}</View> : null}
         </View>
-      ) : b.status === 'confirmed' ? (
+      ) : b.status === 'confirmed' && (proposeButton || started) ? (
         <View style={styles.actions}>
           {proposeButton}
-          <Button title={t('admin.done')} variant="secondary" icon="check" style={{ flex: 1, height: 42 }} loading={busy === 'done'} disabled={!!busy} onPress={() => set('done', t('status.done'))} />
+          {/* « terminé » seulement à partir du jour du rendez-vous : pas de clôture par erreur à l'avance */}
+          {started ? (
+            <Button title={t('admin.done')} variant="secondary" icon="check" style={{ flex: 1, height: 42 }} loading={busy === 'done'} disabled={!!busy} onPress={() => set('done', t('status.done'))} />
+          ) : null}
         </View>
       ) : null}
     </Card>
