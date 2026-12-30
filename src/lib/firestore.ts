@@ -265,6 +265,15 @@ export async function loadPhoto(id: string): Promise<string | null> {
 
 export type UserProfile = { id: string; email: string; name?: string; role: 'client' | 'admin' | 'superadmin'; salonId?: string };
 
+/** Coordonnées enregistrées du client (demandées à sa première réservation). */
+export async function getContact(uid: string): Promise<{ name?: string; phone?: string }> {
+  const data = (await getDoc(doc(db, USERS, uid))).data();
+  return { name: typeof data?.name === 'string' ? data.name : undefined, phone: typeof data?.phone === 'string' ? data.phone : undefined };
+}
+
+/** Mémorise nom et téléphone pour les prochaines réservations (profil du client, jamais le rôle). */
+export const saveContact = (uid: string, contact: { name: string; phone: string }) => updateDoc(doc(db, USERS, uid), contact);
+
 /** Super-admin : profils par e-mail (pour nommer un gérant) ou gérants d'un salon. */
 export async function findUserByEmail(email: string): Promise<UserProfile | null> {
   const e = email.trim();

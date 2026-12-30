@@ -10,7 +10,9 @@ import { Card, Chip, Empty, Header, Input } from '@/components/ui/Primitives';
 import { Text } from '@/components/ui/Text';
 import { L, coveredTimes, endTime, fitsBeforeClosing, fmtTime, hoursOn, slotsOn, worksOn } from '@/lib/data';
 import { useI18n } from '@/lib/i18n';
-import { SlotTakenError } from '@/lib/firestore';
+import { SlotTakenError, getContact, saveContact } from '@/lib/firestore';
+import { auth } from '@/lib/firebase';
+import { validPhone } from '@/lib/phone';
 import { store, useSalon, useSalonCatalog, useSalonDaySlots, useStore } from '@/lib/store';
 import { InstallBanner } from '@/components/InstallBanner';
 import { MonthCalendar } from '@/components/MonthCalendar';
@@ -56,6 +58,28 @@ export default function BookingScreen() {
   const [name, setName] = useState(editing?.name ?? '');
   const [phone, setPhone] = useState(editing?.phone ?? '');
   const [errors, setErrors] = useState<{ name?: string; phone?: string }>({});
+  /**
+   * Coordonnées demandées une seule fois : à la première réservation, elles sont enregistrées
+   * dans le profil ; ensuite elles sont reprises et affichées en résumé (bouton « Modifier »).
+   */
+  const [saved, setSaved] = useState<{ name: string; phone: string } | null>(null);
+  const [editContact, setEditContact] = useState(false);
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    getContact(uid)
+      .then((c) => {
+        const ok = c.name && c.name.trim().length >= 2 && c.phone && validPhone(c.phone) ? { name: c.name.trim(), phone: c.phone } : null;
+        if (ok) setSaved(ok);
+        // modification d'un rendez-vous : on garde ses coordonnées ; sinon on préremplit
+        if (!editing) {
+          if (c.name) setName((v) => v || c.name!);
+          if (c.phone) setPhone((v) => v || c.phone!);
+        }
+      })
+      .catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const compact = !!saved && !editContact && !editing && name === saved.name && phone === saved.phone;
   const [saving, setSaving] = useState(false);
   const { slots } = useSalonDaySlots(salonId, day);
   /** Équipe présente ce jour-là (active et pas en absence). */
@@ -115,13 +139,25 @@ export default function BookingScreen() {
   const confirm = async () => {
     if (!time || saving || !salon) return;
     // le salon doit pouvoir joindre le client (téléphone + nom)
+    const phoneOk = validPhone(phone);
     const e = {
       name: name.trim().length >= 2 ? undefined : t('book.needName'),
-      phone: phone.replace(/\D/g, '').length >= 8 ? undefined : t('book.needPhone'),
+      phone: phoneOk ? undefined : t('book.needPhone'),
     };
     setErrors(e);
-    if (e.name || e.phone) return;
+    if (e.name || !phoneOk) {
+      setEditContact(true);
+      return;
+    }
+    setPhone(phoneOk);
     setSaving(true);
+    // profil mis à jour pour les prochaines réservations (sans bloquer la réservation en cas d'échec)
+    const uid = auth.currentUser?.uid;
+    if (uid && (saved?.name !== name.trim() || saved?.phone !== phoneOk)) {
+      saveContact(uid, { name: name.trim(), phone: phoneOk })
+        .then(() => setSaved({ name: name.trim(), phone: phoneOk }))
+        .catch((err) => console.warn('saveContact failed:', err));
+    }
     try {
       if (editingId) {
         await store.editBooking(editingId, {
@@ -132,7 +168,7 @@ export default function BookingScreen() {
           duration,
           pay,
           name: name.trim(),
-          phone: phone.trim(),
+          phone: phoneOk,
           customer: name.trim(),
         }, freeStaff(time));
         setStep(2);
@@ -142,7 +178,7 @@ export default function BookingScreen() {
         salonId: salon.id,
         customer: name.trim(),
         name: name.trim(),
-        phone: phone.trim(),
+        phone: phoneOk,
         serviceIds: chosen.map((s) => s.id),
         date: day,
         time,
@@ -321,8 +357,45 @@ export default function BookingScreen() {
             <Text variant="small" color={colors.muted} style={{ marginBottom: 14 }}>
               {t('book.contactHint')}
             </Text>
-            <Input label={t('book.name')} icon="user" value={name} onChangeText={setName} autoCapitalize="words" placeholder="Camille Martin" error={errors.name} />
-            <Input label={t('book.phone')} icon="phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="+32 470 12 34 56" error={errors.phone} />
+            {compact ? (
+              <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <Feather name="user-check" size={20} color={colors.accent} />
+                <View style={{ flex: 1 }}>
+                  <Text weight="bold">{name}</Text>
+                  <Text variant="small" color={colors.muted}>
+                    {phone}
+                  </Text>
+                </View>
+                <Pressable onPress={() => setEditContact(true)} accessibilityRole="button" hitSlop={10}>
+                  <Text variant="small" weight="bold" color={colors.accent}>
+                    {t('book.editContact')}
+                  </Text>
+                </Pressable>
+              </Card>
+            ) : (
+              <>
+                <Input label={t('book.name')} icon="user" value={name} onChangeText={setName} autoCapitalize="words" placeholder="Camille Martin" error={errors.name} />
+                <Input
+                  label={t('book.phone')}
+                  icon="phone"
+                  value={phone}
+                  onChangeText={(v) => {
+                    setPhone(v);
+                    if (errors.phone && validPhone(v)) setErrors((x) => ({ ...x, phone: undefined }));
+                  }}
+                  onBlur={() => phone.trim() && setErrors((x) => ({ ...x, phone: validPhone(phone) ? undefined : t('book.needPhone') }))}
+                  keyboardType="phone-pad"
+                  autoComplete="tel"
+                  placeholder="0470 12 34 56"
+                  error={errors.phone}
+                />
+                {!saved ? (
+                  <Text variant="small" color={colors.faint} style={{ marginTop: -4 }}>
+                    {t('book.contactSaved')}
+                  </Text>
+                ) : null}
+              </>
+            )}
 
             <Text variant="title" style={{ marginTop: 28, marginBottom: 14 }}>
               {t('book.payment')}
