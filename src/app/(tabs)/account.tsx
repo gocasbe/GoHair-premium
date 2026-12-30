@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { InstallBanner } from '@/components/InstallBanner';
 import { LanguageSwitch } from '@/components/LanguageSwitch';
 import { Button } from '@/components/ui/Button';
-import { Avatar, Badge, Card, Toggle } from '@/components/ui/Primitives';
+import { Avatar, Badge, Card, Input, Toggle } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/Feedback';
 import { Text } from '@/components/ui/Text';
 import { useI18n } from '@/lib/i18n';
@@ -15,6 +15,9 @@ import { resyncReminders, useStore } from '@/lib/store';
 import { getNotificationPreferences, setNotificationPreferences, type NotificationPreferences } from '@/lib/notifications';
 import { disablePush, enablePush, getPushStatus, updatePushPrefs, type PushStatus } from '@/lib/push';
 import { colors } from '@/lib/theme';
+import { auth } from '@/lib/firebase';
+import { getContact, saveContact } from '@/lib/firestore';
+import { validPhone } from '@/lib/phone';
 
 /** Compte : identité, chiffres clés, réglages (langue, notifications), déconnexion. */
 export default function Account() {
@@ -29,10 +32,13 @@ export default function Account() {
   const [push, setPush] = useState<PushStatus | null>(null);
   const [activating, setActivating] = useState(false);
   const mine = bookings.filter((b) => b.mine).length;
-  const name = (email || 'client').split('@')[0].replace(/[._-]+/g, ' ');
+  const [contact, setContact] = useState<{ name: string; phone: string }>({ name: '', phone: '' });
+  const name = contact.name || (email || 'client').split('@')[0].replace(/[._-]+/g, ' ');
 
   useEffect(() => {
     getNotificationPreferences().then(setNotificationPrefs).catch(() => {});
+    const uid = auth.currentUser?.uid;
+    if (uid) getContact(uid).then((c) => setContact({ name: c.name ?? '', phone: c.phone ?? '' })).catch(() => {});
     // pas de demande d'autorisation à l'ouverture : seulement quand le client touche « Activer »
     getPushStatus().then(setPush).catch(() => setPush('unsupported'));
   }, []);
@@ -100,6 +106,15 @@ export default function Account() {
 
       <InstallBanner dismissible={false} />
 
+      {!isStaff ? (
+        <>
+          <Text variant="caption" color={colors.faint} style={{ marginTop: 28, marginBottom: 10 }}>
+            {t('account.contact')}
+          </Text>
+          <ContactCard contact={contact} onSaved={setContact} />
+        </>
+      ) : null}
+
       <Text variant="caption" color={colors.faint} style={{ marginTop: 28, marginBottom: 10 }}>
         {t('account.settings')}
       </Text>
@@ -125,6 +140,81 @@ export default function Account() {
 
       <Button title={t('account.logout')} variant="secondary" icon="log-out" onPress={logout} style={{ marginTop: 28 }} />
     </ScrollView>
+  );
+}
+
+/** « Mes coordonnées » : nom et téléphone utilisés pour les réservations (vérifiés, au format international). */
+function ContactCard({ contact, onSaved }: { contact: { name: string; phone: string }; onSaved: (c: { name: string; phone: string }) => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [errors, setErrors] = useState<{ name?: string; phone?: string }>({});
+  const [saving, setSaving] = useState(false);
+  const empty = !contact.name && !contact.phone;
+
+  const start = () => {
+    setName(contact.name);
+    setPhone(contact.phone);
+    setErrors({});
+    setEditing(true);
+  };
+  const save = async () => {
+    const ok = validPhone(phone);
+    const e = { name: name.trim().length >= 2 ? undefined : t('book.needName'), phone: ok ? undefined : t('book.needPhone') };
+    setErrors(e);
+    const uid = auth.currentUser?.uid;
+    if (e.name || !ok || !uid) return;
+    setSaving(true);
+    try {
+      await saveContact(uid, { name: name.trim(), phone: ok });
+      onSaved({ name: name.trim(), phone: ok });
+      setEditing(false);
+      toast(t('account.contactSaved'), 'success');
+    } catch {
+      toast(t('admin.saveError'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (editing) {
+    return (
+      <Card style={{ gap: 4 }}>
+        <Input label={t('book.name')} icon="user" value={name} onChangeText={setName} autoCapitalize="words" placeholder="Camille Martin" error={errors.name} />
+        <Input label={t('book.phone')} icon="phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" placeholder="0470 12 34 56" error={errors.phone} />
+        <Text variant="small" color={colors.muted} style={{ marginBottom: 8 }}>
+          {t('account.contactHint')}
+        </Text>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Button title={t('cancel')} variant="secondary" style={{ flex: 1 }} onPress={() => setEditing(false)} />
+          <Button title={t('save')} icon="check" style={{ flex: 1 }} loading={saving} onPress={save} />
+        </View>
+      </Card>
+    );
+  }
+  return (
+    <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <Feather name={empty ? 'user-plus' : 'user-check'} size={20} color={colors.accent} />
+      <View style={{ flex: 1 }}>
+        {empty ? (
+          <Text color={colors.muted}>{t('account.contactEmpty')}</Text>
+        ) : (
+          <>
+            <Text weight="bold">{contact.name || '—'}</Text>
+            <Text variant="small" color={contact.phone && validPhone(contact.phone) ? colors.muted : colors.danger}>
+              {contact.phone ? (validPhone(contact.phone) ? contact.phone : `${contact.phone} · ${t('account.phoneInvalid')}`) : t('account.phoneMissing')}
+            </Text>
+          </>
+        )}
+      </View>
+      <Pressable onPress={start} accessibilityRole="button" hitSlop={10}>
+        <Text variant="small" weight="bold" color={colors.accent}>
+          {empty ? t('add') : t('book.editContact')}
+        </Text>
+      </Pressable>
+    </Card>
   );
 }
 
